@@ -286,8 +286,10 @@ func (s *Scene) Upgrade() {
 	nw.Vox = c.expand(w.Vox, w.W, w.D, w.H)
 	PrepPalette(nw.Palette)
 	s.World = nw
+	np := len(nw.Palette)
+	shapes := map[string]ID{}
 	for _, cr := range s.crowns {
-		cr.scaled(c.block).grow(nw.Get, nw.Set)
+		cr.scaled(c.block).grow(nw.Get, nw.Set, nw.crownPart(shapes))
 	}
 	s.crowns = nil
 	have := map[string]bool{}
@@ -298,7 +300,7 @@ func (s *Scene) Upgrade() {
 			p.Children[i].At = scaleCell(p.Children[i].At)
 		}
 		for _, cr := range p.crowns {
-			cr.scaled(c.block).grow(p.Get, p.Set)
+			cr.scaled(c.block).grow(p.Get, p.Set, nw.crownPart(shapes))
 		}
 		p.crowns = nil
 		have[p.Name] = true
@@ -330,6 +332,9 @@ func (s *Scene) Upgrade() {
 		}
 	}
 	s.sprites = nil
+	for i := np; i < len(nw.Palette); i++ {
+		nw.prepEntry(i)
+	}
 	s.Camera.Focus = s.Camera.Focus.Mul(Scale)
 	s.Camera.Zoom /= Scale
 }
@@ -382,20 +387,76 @@ func field(bs []ball, q Vec3) float64 {
 }
 
 // grow fills the crown's cells that get is 0 for (it does not cut into a
-// trunk), with a little jitter at the rim.
-func (c crown) grow(get func(x, y, z int) ID, set func(x, y, z int, v ID)) {
+// trunk). The crown is shaped voxel by voxel: each cell is a part (from
+// part) of the leaf voxels inside, so the crown is round finer than its
+// cells.
+func (c crown) grow(get func(x, y, z int) ID, set func(x, y, z int, v ID), part func(vox []uint8) ID) {
 	bs := c.balls()
 	const iso = (1 - 1/2.56) * (1 - 1/2.56) // a lone ball's surface
+	vox := make([]uint8, Sub*Sub*Sub)
 	for z := int(c.c.Z - c.r.Z - 1); z <= int(c.c.Z+c.r.Z+1); z++ {
 		for y := int(c.c.Y - c.r.Y - 1); y <= int(c.c.Y+c.r.Y+1); y++ {
 			for x := int(c.c.X - c.r.X - 1); x <= int(c.c.X+c.r.X+1); x++ {
-				q := Vec3{(float64(x) + 0.5 - c.c.X) / c.r.X, (float64(y) + 0.5 - c.c.Y) / c.r.Y, (float64(z) + 0.5 - c.c.Z) / c.r.Z}
-				if field(bs, q) < iso*(0.94+0.12*hashf(x, y, z)) || get(x, y, z) != 0 {
+				if x < 0 || y < 0 || z < 0 || get(x, y, z) != 0 {
 					continue
 				}
-				set(x, y, z, c.leaf)
+				n := 0
+				for i := range vox {
+					sx, sy, sz := SubCoords(i)
+					p := Vec3{float64(x) + (float64(sx)+0.5)/Sub, float64(y) + (float64(sy)+0.5)/Sub, float64(z) + (float64(sz)+0.5)/Sub}
+					q := Vec3{(p.X - c.c.X) / c.r.X, (p.Y - c.c.Y) / c.r.Y, (p.Z - c.c.Z) / c.r.Z}
+					vox[i] = 0
+					fx, fy, fz := x*Sub+sx, y*Sub+sy, z*Sub+sz
+					if field(bs, q) >= iso*(0.97+0.06*hashf(fx, fy, fz)) {
+						vox[i] = uint8(c.leaf)
+						n++
+					}
+				}
+				if n > 0 {
+					// a part even when full: leaf blocks round their
+					// corners, which would notch the crown's surface
+					set(x, y, z, part(vox))
+				}
 			}
 		}
+	}
+}
+
+// crownPart returns a part maker for crowns: the part of the given leaf
+// voxels, added to w's palette with its turned variants the first time a
+// shape comes up (shapes remembers them).
+func (w *World) crownPart(shapes map[string]ID) func([]uint8) ID {
+	return func(vox []uint8) ID {
+		if id, ok := shapes[string(vox)]; ok {
+			return id
+		}
+		h := uint32(2166136261)
+		for _, v := range vox {
+			h = (h ^ uint32(v)) * 16777619
+		}
+		color := "#4f9a45"
+		for _, v := range vox {
+			if v != 0 {
+				color = w.Palette[v].Color
+				break
+			}
+		}
+		id := ID(len(w.Palette))
+		v := append([]uint8(nil), vox...)
+		for r := range 4 {
+			w.Palette = append(w.Palette, BlockType{Name: fmt.Sprintf("leafy-%08x%s", h, turns[r]), Color: color, Part: v, Tags: "piece nature"})
+			v = TurnPart(v)
+		}
+		shapes[string(vox)] = id
+		return id
+	}
+}
+
+// prepEntry readies palette entry i after it was added.
+func (w *World) prepEntry(i int) {
+	w.Palette[i].build(i)
+	if w.Palette[i].IsPart() {
+		w.Palette[i].prepPart()
 	}
 }
 
