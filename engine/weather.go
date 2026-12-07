@@ -264,7 +264,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 		near := min(max((k*ws.Spacing-ws.FocusDepth+span)/(2*span), 0), 1)
 		if ws.Code == 1 {
 			const cw, ch = 0.5, 2.4
-			L := 0.25 + 0.45*near
+			L := 0.5 + 0.9*near
 			aa := ax - ay*0.12
 			bb := ay - t*9.8 + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
@@ -277,7 +277,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			if ly <= 0 || ly >= L {
 				continue
 			}
-			wd := math.Max(0.01, (0.3+0.45*near)/S)
+			wd := math.Max(0.02, (0.6+0.9*near)/S)
 			lc, lit := ws.dropLight(q)
 			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L * (0.5 + 0.5*lit)
 			// a drop is clear: what lies behind shows through, brightened
@@ -294,7 +294,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
 			ly := bb - (cj+0.2+0.6*hz)*cw
-			r := math.Max(0.015, (0.45+near)/S)
+			r := math.Max(0.03, (0.9+2*near)/S)
 			lc, lit := ws.dropLight(q)
 			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near) * (0.5 + 0.5*lit)
 			// a flake is lit like a little white ball, a bit see-through
