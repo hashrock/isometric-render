@@ -48,8 +48,22 @@ type pb struct{ v []uint8 }
 
 func newPB() *pb { return &pb{make([]uint8, Sub*Sub*Sub)} }
 
-// box fills sub-voxels x0..x1, y0..y1, z0..z1 (inclusive).
+// pbScale is how many sub-voxels one unit of box and set spans: the
+// library is drawn on a 4×4×4 grid, refined with fbox and fset.
+const pbScale = Sub / 4
+
+// box fills the cells x0..x1, y0..y1, z0..z1 (inclusive) of the 4×4×4
+// grid.
 func (b *pb) box(x0, y0, z0, x1, y1, z1 int, m uint8) *pb {
+	k := pbScale
+	return b.fbox(x0*k, y0*k, z0*k, x1*k+k-1, y1*k+k-1, z1*k+k-1, m)
+}
+
+// fset fills one sub-voxel.
+func (b *pb) fset(x, y, z int, m uint8) *pb { return b.fbox(x, y, z, x, y, z, m) }
+
+// fbox fills sub-voxels x0..x1, y0..y1, z0..z1 (inclusive).
+func (b *pb) fbox(x0, y0, z0, x1, y1, z1 int, m uint8) *pb {
 	for z := z0; z <= z1; z++ {
 		for y := y0; y <= y1; y++ {
 			for x := x0; x <= x1; x++ {

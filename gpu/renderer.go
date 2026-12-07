@@ -173,7 +173,7 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		img.Pix[o+2] = 255
 		for s := range bt.Part {
 			mask, prefix := bt.PartMask(s)
-			o := img.PixOffset(32+s*2, b*8)
+			o := img.PixOffset(32+s%128*2, b*8+s/128)
 			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = bt.Part[s], mask, uint8(prefix), 255
 			img.Pix[o+4], img.Pix[o+7] = uint8(prefix>>8), 255
 		}

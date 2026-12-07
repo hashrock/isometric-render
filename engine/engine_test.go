@@ -132,7 +132,7 @@ func TestPartSlab(t *testing.T) {
 	slab := w.NewPart("slab", 0)
 	pb := w.Palette[slab].Part
 	for i := range pb {
-		if _, _, sz := SubCoords(i); sz < 2 {
+		if _, _, sz := SubCoords(i); sz < Sub/2 {
 			pb[i] = BPlanks
 		}
 	}
@@ -257,7 +257,7 @@ kkkk
 	if id == 0 || w.Named("lantern@e") == 0 {
 		t.Fatal("the part or its turns are missing")
 	}
-	if got := w.Palette[id].Part[SubIndex(1, 0, 2)]; got != w.Named("bulb") {
+	if got := w.Palette[id].Part[SubIndex(2, 0, 4)]; got != w.Named("bulb") {
 		t.Fatalf("sub-voxel 1,0,2 is %d", got)
 	}
 	// written back and read again, it is the same part

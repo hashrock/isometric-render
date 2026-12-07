@@ -106,5 +106,5 @@ func (v *View) Pick(w *World, sx, sy float64) (FaceRef, bool) {
 
 // Ref names the face a hit landed on.
 func (h Hit) Ref() FaceRef {
-	return FaceRef{X: int16(h.Cell[0]), Y: int16(h.Cell[1]), Z: int16(h.Cell[2]), F: uint8(h.Face), S: uint8(h.Sub + 1)}
+	return FaceRef{X: int16(h.Cell[0]), Y: int16(h.Cell[1]), Z: int16(h.Cell[2]), F: uint8(h.Face), S: uint16(h.Sub + 1)}
 }

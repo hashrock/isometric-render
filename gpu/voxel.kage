@@ -160,24 +160,27 @@ func frameOffset(v int) int {
 	return int(a.r*255+0.5) + int(a.g*255+0.5)*256
 }
 
-// subTexel returns the two texels of sub-voxel s of part pid.
+// subA and subB return the two texels of sub-voxel s of part pid: 128
+// sub-voxels to a row, in the entry's first four rows.
 func subA(pid, s int) vec4 {
-	return image3At(vec2(float(32+s*2)+0.5, float(pid*8)+0.5))
+	r := s / 128
+	return image3At(vec2(float(32+(s-r*128)*2)+0.5, float(pid*8+r)+0.5))
 }
 
 func subB(pid, s int) vec4 {
-	return image3At(vec2(float(33+s*2)+0.5, float(pid*8)+0.5))
+	r := s / 128
+	return image3At(vec2(float(33+(s-r*128)*2)+0.5, float(pid*8+r)+0.5))
 }
 
-// subTrace walks the 4×4×4 sub-voxels of part pid in the cell at corner,
+// subTrace walks the 8×8×8 sub-voxels of part pid in the cell at corner,
 // entered at ray time tc through face f0. It returns the sub-voxel hit
 // (-1 for none), the face it was entered through, the ray time past tc
 // and the material.
 func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3) vec4 {
-	p := (o + d*tc - corner) * 4
-	ix := clamp(int(floor(p.x)), 0, 3)
-	iy := clamp(int(floor(p.y)), 0, 3)
-	iz := clamp(int(floor(p.z)), 0, 3)
+	p := (o + d*tc - corner) * 8
+	ix := clamp(int(floor(p.x)), 0, 7)
+	iy := clamp(int(floor(p.y)), 0, 7)
+	iz := clamp(int(floor(p.z)), 0, 7)
 	sx := 1
 	if d.x < 0 {
 		sx = -1
@@ -207,11 +210,11 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3) vec4 {
 	}
 	ts := 0.0
 	f := f0
-	for i := 0; i < 12; i++ {
-		s := ix + iy*4 + iz*16
+	for i := 0; i < 24; i++ {
+		s := ix + iy*8 + iz*64
 		m := int(subA(pid, s).r*255 + 0.5)
 		if m > 0 {
-			return vec4(float(s), float(f), ts/4, float(m))
+			return vec4(float(s), float(f), ts/8, float(m))
 		}
 		if tmx < tmy && tmx < tmz {
 			ix += sx
@@ -238,7 +241,7 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3) vec4 {
 				f = 5
 			}
 		}
-		if ix < 0 || iy < 0 || iz < 0 || ix > 3 || iy > 3 || iz > 3 {
+		if ix < 0 || iy < 0 || iz < 0 || ix > 7 || iy > 7 || iz > 7 {
 			break
 		}
 	}
@@ -544,8 +547,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		} else {
 			light := vec3(0)
 			if sub >= 0 {
-				sc := vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
-				luv := faceUV(lp*4-sc, face)
+				sc := vec3(float(sub-(sub/8)*8), float((sub/8)-(sub/64)*8), float(sub/64))
+				luv := faceUV(lp*8-sc, face)
 				ta := subA(subPart, sub)
 				tb := subB(subPart, sub)
 				mask := int(ta.g*255 + 0.5)

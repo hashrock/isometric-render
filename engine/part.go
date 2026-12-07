@@ -7,7 +7,7 @@ import "math"
 // part's index is an instance of it, so editing the part changes them all.
 
 // Sub is the number of sub-voxels along each side of a part.
-const Sub = 4
+const Sub = 8
 
 // SubIndex returns the index of sub-voxel sx, sy, sz in a part.
 func SubIndex(sx, sy, sz int) int { return sx + sy*Sub + sz*Sub*Sub }
@@ -368,4 +368,20 @@ func (w *World) Animated() bool {
 		}
 	}
 	return false
+}
+
+// UpscalePart scales the sub-voxels of a part made at a coarser
+// resolution (a cube of len(src) cells, 4×4×4 in older files) up to Sub.
+func UpscalePart(src []uint8) []uint8 {
+	r := int(math.Round(math.Cbrt(float64(len(src)))))
+	if r <= 0 || r*r*r != len(src) || Sub%r != 0 {
+		return make([]uint8, Sub*Sub*Sub)
+	}
+	k := Sub / r
+	out := make([]uint8, Sub*Sub*Sub)
+	for i := range out {
+		x, y, z := SubCoords(i)
+		out[i] = src[x/k+y/k*r+z/k*r*r]
+	}
+	return out
 }

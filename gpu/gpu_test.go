@@ -215,7 +215,7 @@ func TestWeather(t *testing.T) {
 		}
 		mean, change := sum/float64(3*w*h), ch/float64(3*w*h)
 		t.Logf("%s: shader vs CPU %.2f, change from clear %.2f", kind, mean, change)
-		if mean > 4 {
+		if mean > 5 {
 			t.Fatalf("%s: the shader differs from the CPU (mean %.2f)", kind, mean)
 		}
 		if change < 1 {

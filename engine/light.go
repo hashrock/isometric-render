@@ -114,7 +114,7 @@ type Lightmap struct {
 type FaceRef struct {
 	X, Y, Z int16
 	F       uint8
-	S       uint8
+	S       uint16 // sub-voxel + 1, 0 for a whole block face
 	K       uint8 // frame of an animated part
 }
 
@@ -469,7 +469,7 @@ func (L *Lighter) Bake0() *Lightmap {
 							mask, _ := ft.PartMask(si)
 							for f := range 6 {
 								if mask&(1<<f) != 0 {
-									lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f), uint8(si + 1), uint8(k)})
+									lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f), uint16(si + 1), uint8(k)})
 								}
 							}
 						}
@@ -525,6 +525,22 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 							clear(out)
 							continue
 						}
+					}
+					if fr.S > 0 && lm.N > 1 {
+						// a sub-voxel face is small: light its corners and
+						// fill the lattice between them
+						var c [4]Vec3
+						for q := range 4 {
+							p := fr.Point(0.03+0.94*float64(q&1), 0.03+0.94*float64(q>>1)).Add(nrm.Mul(off))
+							c[q] = L.At(p, nrm, false)
+						}
+						for j := range s {
+							for i := range s {
+								u, v := float64(i)/float64(lm.N), float64(j)/float64(lm.N)
+								out[j*s+i] = c[0].Lerp(c[1], u).Lerp(c[2].Lerp(c[3], u), v)
+							}
+						}
+						continue
 					}
 					for j := range s {
 						for i := range s {

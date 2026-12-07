@@ -77,6 +77,7 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 	d := PartDef{Sub: make([]uint8, Sub*Sub*Sub)}
 	legend := map[rune]uint8{'.': 0, ' ': 0}
 	layer, row := -1, 0
+	res := 0 // characters per row: Sub, or 4 for parts drawn coarser
 	for n, line := range strings.Split(text, "\n") {
 		if i := strings.Index(line, "#"); i >= 0 {
 			line = line[:i]
@@ -129,9 +130,13 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 				return d, fmt.Errorf("line %d: a row before any layer", n+1)
 			}
 			r := []rune(line)
-			if len(r) != Sub || row >= Sub {
-				return d, fmt.Errorf("line %d: a layer is %d rows of %d characters", n+1, Sub, Sub)
+			if res == 0 && (len(r) == Sub || len(r) == 4) {
+				res = len(r)
 			}
+			if len(r) != res || row >= res || layer >= res {
+				return d, fmt.Errorf("line %d: a layer is %d rows of %d characters (or 4 of 4, layers 0 to 3)", n+1, Sub, Sub)
+			}
+			k := Sub / res
 			for x, c := range r {
 				id, ok := legend[c]
 				if !ok {
@@ -141,7 +146,9 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 				if len(d.More) > 0 {
 					cur = d.More[len(d.More)-1]
 				}
-				cur[SubIndex(x, row, layer)] = id
+				for i := range k * k * k {
+					cur[SubIndex(x*k+i%k, row*k+i/k%k, layer*k+i/(k*k))] = id
+				}
 			}
 			row++
 		}

@@ -74,6 +74,9 @@ func basePalette() []BlockType {
 func PrepPalette(p []BlockType) {
 	for i := range p {
 		p[i].build(i)
+		if len(p[i].Part) > 0 && len(p[i].Part) < Sub*Sub*Sub {
+			p[i].Part = UpscalePart(p[i].Part)
+		}
 		if p[i].IsPart() {
 			p[i].prepPart()
 		}

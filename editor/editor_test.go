@@ -384,7 +384,7 @@ func TestCarvePart(t *testing.T) {
 	// placing on a carved floor puts a sub-voxel back, inside the cell
 	r.key(ui.KeyB)
 	r.key(ui.Key4) // planks
-	r.click(engine.V(8.4, 8.4, 1.75), 0)
+	r.click(engine.V(8.4, 8.4, 1+7.0/engine.Sub), 0)
 	planks := 0
 	for _, m := range bt.Part {
 		if m == engine.BPlanks {
