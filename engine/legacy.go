@@ -400,19 +400,22 @@ func (c crown) grow(get func(x, y, z int) ID, set func(x, y, z int, v ID), part 
 				if x < 0 || y < 0 || z < 0 || get(x, y, z) != 0 {
 					continue
 				}
-				n := 0
+				cnt := 0
 				for i := range vox {
 					sx, sy, sz := SubCoords(i)
 					p := Vec3{float64(x) + (float64(sx)+0.5)/Sub, float64(y) + (float64(sy)+0.5)/Sub, float64(z) + (float64(sz)+0.5)/Sub}
 					q := Vec3{(p.X - c.c.X) / c.r.X, (p.Y - c.c.Y) / c.r.Y, (p.Z - c.c.Z) / c.r.Z}
 					vox[i] = 0
 					fx, fy, fz := x*Sub+sx, y*Sub+sy, z*Sub+sz
-					if field(bs, q) >= iso*(0.97+0.06*hashf(fx, fy, fz)) {
+					// Perlin noise in world cells breaks the balls into
+					// lumpy clumps of leaves
+					n := fbm(p.Mul(1.0/1.3), c.seed, 3)
+					if field(bs, q)+1.3*iso*n >= iso*(0.97+0.06*hashf(fx, fy, fz)) {
 						vox[i] = uint8(c.leaf)
-						n++
+						cnt++
 					}
 				}
-				if n > 0 {
+				if cnt > 0 {
 					// a part even when full: leaf blocks round their
 					// corners, which would notch the crown's surface
 					set(x, y, z, part(vox))
