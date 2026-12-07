@@ -162,12 +162,13 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		if !bt.IsPart() {
 			// relief: how often voxels chip, drop on top, drop anywhere;
 			// whether there is any; the sunken texels, a byte per row
-			chip, bump, fluff, recess := bt.ReliefParams()
+			chip, bump, fluff, round, recess := bt.ReliefParams()
 			o3 := img.PixOffset(27, b*8)
 			img.Pix[o3], img.Pix[o3+1], img.Pix[o3+2], img.Pix[o3+3] = unit8(chip), unit8(bump), unit8(fluff), 255
 			if bt.Relief() {
 				img.Pix[o3+4] = 255
 			}
+			img.Pix[o3+5] = unit8(round / 8)
 			img.Pix[o3+7] = 255
 			for k := range 3 {
 				for y := range engine.TexSize {

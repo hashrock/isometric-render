@@ -35,7 +35,7 @@ func vhash(fx, fy, fz int) (float64, float64, float64) {
 func (b *BlockType) VoxelColor(fx, fy, fz int) Vec3 {
 	k, tx, ty := voxTexel(fx&(Sub-1), fy&(Sub-1), fz&(Sub-1))
 	_, h, _ := vhash(fx, fy, fz)
-	return b.tex[k][ty*TexSize+tx].Mul(1 + 0.08*(h-0.5))
+	return b.tex[k][ty*TexSize+tx].Mul(1 + 0.05*(h-0.5))
 }
 
 // Relief reports whether b loses voxels of its shell.
@@ -44,8 +44,8 @@ func (b *BlockType) Relief() bool { return b.relief }
 // ReliefParams returns, for the shader, how often b's shell voxels chip at
 // edges, its top voxels drop and any shell voxel drops, and its sunken
 // texels per texture row.
-func (b *BlockType) ReliefParams() (chip, bump, fluff float64, recess [3][TexSize]uint8) {
-	return b.chip, b.bump, b.fluff, b.recess
+func (b *BlockType) ReliefParams() (chip, bump, fluff, round float64, recess [3][TexSize]uint8) {
+	return b.chip, b.bump, b.fluff, b.round, b.recess
 }
 
 // SolidAt reports whether the voxel at fine coordinates fx, fy, fz of a
@@ -72,6 +72,9 @@ func (b *BlockType) SolidAt(fx, fy, fz int, open uint8) bool {
 	if on&open == 0 {
 		return true
 	}
+	if b.round > 0 && !b.inRound(lx, ly, lz, open) {
+		return false
+	}
 	k, tx, ty := voxTexel(lx, ly, lz)
 	if b.recess[k][ty]>>tx&1 == 1 {
 		return false
@@ -95,7 +98,7 @@ func (b *BlockType) setRelief(seed int) {
 	}
 	switch b.Pattern {
 	case "grass":
-		b.bump, b.chip = 0.22, 0.1
+		b.bump, b.chip = 0.08, 0.06
 	case "stone":
 		b.chip = 0.3
 	case "brick":
@@ -103,7 +106,7 @@ func (b *BlockType) setRelief(seed int) {
 	case "log":
 		b.chip = 0.08
 	case "leaves":
-		b.fluff = 0.3
+		b.round = 6
 	}
 	switch b.Name {
 	case "dirt":
@@ -113,7 +116,7 @@ func (b *BlockType) setRelief(seed int) {
 	case "snow":
 		b.bump = 0.14
 	}
-	b.relief = b.chip > 0 || b.bump > 0 || b.fluff > 0
+	b.relief = b.chip > 0 || b.bump > 0 || b.fluff > 0 || b.round > 0
 	for _, r := range b.recess {
 		for _, row := range r {
 			b.relief = b.relief || row != 0
@@ -143,3 +146,25 @@ func (b *BlockType) sunk(seed, kind, x, y int) bool {
 
 // a block's voxels and its texture texels line up
 const _ = uint(TexSize-Sub) + uint(Sub-TexSize)
+
+// inRound reports whether voxel lx, ly, lz lies inside the block rounded
+// off at its showing corners and edges: along each axis whose face near
+// the voxel shows, the voxel's depth from that face counts, and a voxel
+// nearer than the radius to two or three showing faces at once must lie
+// within the radius of the rounded corner's center.
+func (b *BlockType) inRound(lx, ly, lz int, open uint8) bool {
+	r := b.round
+	sum := 0.0
+	for a, c := range [3]int{lx, ly, lz} {
+		d := -1.0
+		if open>>(2*a)&1 == 1 && c >= Sub/2 {
+			d = float64(Sub-1-c) + 0.5 // from the + face
+		} else if open>>(2*a+1)&1 == 1 && c < Sub/2 {
+			d = float64(c) + 0.5 // from the - face
+		}
+		if d >= 0 && d < r {
+			sum += (r - d) * (r - d)
+		}
+	}
+	return sum <= r*r
+}

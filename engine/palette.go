@@ -37,6 +37,7 @@ type BlockType struct {
 	relief            bool
 	recess            [3][TexSize]uint8
 	chip, bump, fluff float64
+	round             float64 // radius, in voxels, the showing corners and edges round off
 	emitColor         Vec3
 }
 
@@ -162,7 +163,7 @@ func (b *BlockType) texel(seed, kind, x, y int, base, top Vec3) Vec3 {
 		}
 	case "leaves":
 		if hash(seed+kind, x, y)%4 == 0 {
-			shade = 0.72
+			shade = 0.88
 		}
 	case "water":
 		w := math.Sin(float64(x)*1.3+float64(y)*0.6) * 0.06
@@ -210,7 +211,8 @@ func (b *BlockType) texel(seed, kind, x, y int, base, top Vec3) Vec3 {
 			shade = 1.1 - r*0.05
 		}
 	}
-	shade *= 1 + n*b.Noise
+	// voxels show texels one by one, so the grain is half a texture's
+	shade *= 1 + n*b.Noise*0.5
 	return c.Mul(shade)
 }
 

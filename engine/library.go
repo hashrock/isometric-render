@@ -206,6 +206,13 @@ func libraryParts(pal []BlockType) []BlockType {
 	add("hydrant", "city", false, newPB().box(1, 1, 0, 2, 2, 2, red).box(0, 1, 1, 3, 2, 1, red).set(1, 1, 3, red))
 	add("tree-pot", "city", false, newPB().box(0, 0, 0, 3, 3, 1, concrete).box(1, 1, 1, 2, 2, 1, m("dirt")).box(1, 1, 2, 2, 2, 3, plant))
 
+	// ---- trees: a slim trunk flaring at its roots
+	bark := m("log")
+	add("trunk", "nature", false, newPB().fbox(3, 3, 0, 4, 4, 7, bark).fbox(2, 3, 0, 5, 4, 1, bark).fbox(3, 2, 0, 4, 5, 1, bark).
+		fbox(2, 2, 0, 5, 5, 0, bark))
+	add("trunk-top", "nature", false, newPB().fbox(3, 3, 0, 4, 4, 7, bark).fbox(5, 3, 4, 6, 4, 5, bark).fset(7, 3, 6, bark).
+		fbox(1, 4, 5, 2, 4, 6, bark).fset(0, 4, 7, bark))
+
 	// ---- animated
 	flame, tip, sb, sp, water := m("flame"), m("flame-tip"), m("screen-blue"), m("screen-pink"), m("water")
 	logs := func() *pb {

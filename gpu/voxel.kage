@@ -138,7 +138,7 @@ func voxColor(id, fx, fy, fz int) vec3 {
 	kt := voxTexel(lx, ly, lz)
 	c := image3At(vec2(float(kt.x*8+kt.y)+0.5, float(id*8+kt.z)+0.5))
 	h := whash(vec3(float(fx), float(fy), float(fz)))
-	return srgbToLinear(c.rgb) * (1 + 0.08*(h.y-0.5))
+	return srgbToLinear(c.rgb) * (1 + 0.05*(h.y-0.5))
 }
 
 // voxTexel is engine.voxTexel: the texture (0 top, 1 side, 2 bottom) and
@@ -214,6 +214,17 @@ func solidAt(id, fx, fy, fz, open int) bool {
 	if !any {
 		return true
 	}
+	// rounded showing corners and edges, as engine.BlockType.inRound
+	rr := image3At(vec2(28.5, float(id*8)+0.5)).g * 8
+	if rr > 0 {
+		sum := 0.0
+		sum += roundTerm(lx, bit(open, 0), bit(open, 1), rr)
+		sum += roundTerm(ly, bit(open, 2), bit(open, 3), rr)
+		sum += roundTerm(lz, bit(open, 4), bit(open, 5), rr)
+		if sum > rr*rr {
+			return false
+		}
+	}
 	kt := voxTexel(lx, ly, lz)
 	i := kt.x*8 + kt.z
 	t := image3At(vec2(float(32+i/3)+0.5, float(id*8)+0.5))
@@ -233,6 +244,47 @@ func solidAt(id, fx, fy, fz, open int) bool {
 		return false
 	}
 	return true
+}
+
+// borrowLight is engine.borrowLight: the dimmed light of the nearest
+// showing face of the cell across face f, for a face with none of its own.
+func borrowLight(cx, cy, cz, f int, hp vec3) vec3 {
+	st := faceNormal(f)
+	nx := cx + int(st.x)
+	ny := cy + int(st.y)
+	nz := cz + int(st.z)
+	if nx < 0 || ny < 0 || nz < 0 || nx >= int(Size.x) || ny >= int(Size.y) || nz >= int(Size.z) {
+		return vec3(0)
+	}
+	open := int(voxel(nx, ny, nz).g*255 + 0.5)
+	lp := hp - vec3(float(nx), float(ny), float(nz))
+	g := -1
+	bd := 9.0
+	for k := 0; k < 6; k++ {
+		if bit(open, k) == 1 && planeDist(lp, k) < bd {
+			bd = planeDist(lp, k)
+			g = k
+		}
+	}
+	if g < 0 {
+		return vec3(0)
+	}
+	guv := faceUV(lp, g)
+	return lightAt(nx, ny, nz, g, guv.x, guv.y) * 0.6
+}
+
+// roundTerm is one axis's share of engine.BlockType.inRound.
+func roundTerm(c, plus, minus int, r float) float {
+	d := -1.0
+	if plus == 1 && c >= 4 {
+		d = float(7-c) + 0.5
+	} else if minus == 1 && c < 4 {
+		d = float(c) + 0.5
+	}
+	if d >= 0 && d < r {
+		return (r - d) * (r - d)
+	}
+	return 0
 }
 
 // planeDist is how far lp (in a unit cell) lies inside the cell's face f.
@@ -729,6 +781,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 				light = lightIdx(baseIndex(cx, cy, cz)+frameOffset(subPart)+prefix+popBelow(mask, face), luv.x, luv.y)
 			} else {
 				light = lightAt(cx, cy, cz, face, u, v)
+			}
+			if !(sub >= 0 && !relief) && bit(int(voxel(cx, cy, cz).g*255+0.5), face) == 0 && (!relief || int(voxel(cx, cy, cz).g*255+0.5) == 0) {
+				light = borrowLight(cx, cy, cz, face, hp)
 			}
 			col = alb * light
 			if blk.y > 0 && face == 4 {

@@ -151,23 +151,23 @@ func DemoScene(size int) *Scene {
 			continue
 		}
 		tz := w.Height(tx, ty)
-		th := 3 + i%2
+		th := 2 + i%2
+		trunk, trunkTop := w.Named("trunk"), w.Named("trunk-top")
 		for z := tz; z < tz+th; z++ {
-			w.Set(tx, ty, z, BLog)
+			w.Set(tx, ty, z, trunk)
 		}
+		w.Set(tx, ty, tz+th-1, trunkTop)
 		leaf := BLeaves
 		if i%3 == 2 {
 			leaf = BPink
 		}
-		top := tz + th
-		for z := top - 1; z <= top+1; z++ {
-			r := 2
-			if z == top+1 {
-				r = 1
-			}
-			for y := ty - r; y <= ty+r; y++ {
-				for x := tx - r; x <= tx+r; x++ {
-					if (abs(x-tx) == r && abs(y-ty) == r && hash(x, y, z)%2 == 0) || w.Solid(x, y, z) {
+		// a round crown: leaf blocks round off where they show
+		cz := float64(tz+th) + 1
+		for z := tz + th; z <= tz+th+3; z++ {
+			for y := ty - 2; y <= ty+2; y++ {
+				for x := tx - 2; x <= tx+2; x++ {
+					dx, dy, dz := float64(x-tx), float64(y-ty), (float64(z)-cz)*1.25
+					if dx*dx+dy*dy+dz*dz > 5.3+hashf(x, y, z) || w.Solid(x, y, z) {
 						continue
 					}
 					w.Set(x, y, z, leaf)

@@ -85,14 +85,15 @@ func facing(name string, dir int) string {
 // palette: trees, lamps, houses, shops, tower floors and whole blocks.
 func (s *Scene) AddLibraryPrefabs() {
 	// a round tree
+	// leaves round off where they show, so a diamond of leaf blocks
+	// reads as a soft crown over a slim trunk
 	tree := func(name, leaf string) {
-		b := s.newPrefab(name, "nature", 3, 3, 5)
-		b.fill(0, 0, 2, 2, 2, 3, leaf).put(1, 1, 4, leaf)
-		for _, c := range [][2]int{{0, 0}, {2, 0}, {0, 2}, {2, 2}} {
-			b.put(c[0], c[1], 3, "bush").put(c[0], c[1], 2, leaf)
-		}
-		b.put(1, 0, 4, "bush").put(0, 1, 4, "bush").put(2, 1, 4, "bush").put(1, 2, 4, "bush")
-		b.put(1, 1, 0, "log").put(1, 1, 1, "log").put(1, 1, 2, "log")
+		b := s.newPrefab(name, "nature", 3, 3, 6)
+		b.put(1, 1, 0, "trunk").put(1, 1, 1, "trunk-top")
+		b.put(1, 0, 2, leaf).put(0, 1, 2, leaf).put(2, 1, 2, leaf).put(1, 2, 2, leaf).put(1, 1, 2, leaf)
+		b.fill(0, 0, 3, 2, 2, 3, leaf)
+		b.put(1, 0, 4, leaf).put(0, 1, 4, leaf).put(2, 1, 4, leaf).put(1, 2, 4, leaf).put(1, 1, 4, leaf)
+		b.put(1, 1, 5, leaf)
 	}
 	tree("tree", "leaves")
 	tree("tree-pink", "pink")

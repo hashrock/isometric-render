@@ -178,6 +178,33 @@ func silhouette(depth []float32, w, h, x, y, ss int) float64 {
 	return edge
 }
 
+// borrowLight returns the light of the showing face, nearest to pt, of the
+// cell beside cx, cy, cz across face f, dimmed: for a face lit by nothing
+// of its own.
+func borrowLight(w *World, lm *Lightmap, cx, cy, cz, f int, pt Vec3) (Vec3, int32) {
+	st := FaceStep[f]
+	nx, ny, nz := cx+st[0], cy+st[1], cz+st[2]
+	if !w.In(nx, ny, nz) {
+		return Vec3{}, -1
+	}
+	lp := pt.Sub(Vec3{float64(nx), float64(ny), float64(nz)})
+	best, bd := -1, math.Inf(1)
+	for g := range 6 {
+		if lm.Index[w.idx(nx, ny, nz)*6+g] >= 0 {
+			if d := planeDist(lp, g); d < bd {
+				best, bd = g, d
+			}
+		}
+	}
+	if best < 0 {
+		return Vec3{}, -1
+	}
+	fr := FaceRef{X: int16(nx), Y: int16(ny), Z: int16(nz), F: uint8(best)}
+	u, v := fr.UVAt(pt)
+	idx := lm.Index[w.idx(nx, ny, nz)*6+best]
+	return lm.SampleFace(int(idx), u, v).Mul(0.6), idx
+}
+
 // shadeHit returns the color (linear, before exposure) of what a ray hit
 // at pt, and the lightmap face it took its light from (-1 for none).
 func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64) (Vec3, int32) {
@@ -209,8 +236,12 @@ func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64)
 		u, v = fr.UVAt(pt)
 		if idx := lm.Index[cell*6+f]; idx >= 0 {
 			light, fi = lm.SampleFace(int(idx), u, v), idx
+		} else {
+			// a face with no light of its own, seen through a neighbor's
+			// carved voxels: the neighbor's light, dimmer
+			light, fi = borrowLight(w, lm, cx, cy, cz, h.VFace, pt)
 		}
-		if relief {
+		if relief && fi >= 0 && lm.Index[cell*6+f] >= 0 {
 			if h.VFace == f {
 				// the floor of a groove: as deep as it sinks, darker
 				d := planeDist(pt.Sub(Vec3{float64(cx), float64(cy), float64(cz)}), f)
