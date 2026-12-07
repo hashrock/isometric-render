@@ -115,7 +115,7 @@ type FaceRef struct {
 	X, Y, Z int16
 	F       uint8
 	S       uint16 // sub-voxel + 1, 0 for a whole block face
-	K       uint8 // frame of an animated part
+	K       uint8  // frame of an animated part
 }
 
 // FaceIndex returns the lightmap face of fr, or -1.
