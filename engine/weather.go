@@ -80,7 +80,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64) Vec3 
 		if ws.Code == 1 {
 			const cw, ch, L = 0.5, 2.4, 0.9
 			aa := ax - ay*0.1
-			bb := ay + t*7 + k*13.7
+			bb := ay - t*7 + k*13.7 // screen y grows downward: drops fall
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
 			hx, hy, hz := whash(ci, cj, k)
 			if hx >= 0.18*ws.Amount {
@@ -97,7 +97,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64) Vec3 
 		} else {
 			const cw = 0.6
 			aa := ax + 0.18*math.Sin(t*1.2+k*1.7+ay*0.9)
-			bb := ay + t*0.9 + k*13.7
+			bb := ay - t*0.9 + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/cw)
 			hx, hy, hz := whash(ci, cj, k)
 			if hx >= 0.12*ws.Amount {

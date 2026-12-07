@@ -165,7 +165,7 @@ func demoLegacy(size int) *Scene {
 		}
 		// a round crown, grown in the finer grid (Upgrade)
 		s.crowns = append(s.crowns, crown{c: Vec3{float64(tx) + 0.5, float64(ty) + 0.5, float64(tz+th) + 1.3},
-			r: Vec3{2.4, 2.4, 1.9}, leaf: leaf})
+			r: Vec3{2.6, 2.6, 2.1}, leaf: leaf, seed: i + 1})
 	}
 	// crystals in the hill
 	for _, p := range [][2]int{{int(c * 0.35), int(c * 0.6)}, {int(c * 0.6), int(c * 0.3)}} {

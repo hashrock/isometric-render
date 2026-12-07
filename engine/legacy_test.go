@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,5 +107,36 @@ func TestUpgradeKeepsLook(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("the chair left no pieces")
+	}
+}
+
+// TestWeatherFalls: a drop seen at one place is lower on the screen a
+// moment later.
+func TestWeatherFalls(t *testing.T) {
+	for _, kind := range []string{"rain", "snow"} {
+		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, First: 0}
+		// the screen column through some drop: brightness down the column at t
+		col := func(tm float64) []float64 {
+			var out []float64
+			for y := 0.0; y < 40; y += 0.02 {
+				out = append(out, ws.Apply(Vec3{}, 3.3, y, math.Inf(-1), 40, tm, 1).X)
+			}
+			return out
+		}
+		a, b := col(0), col(0.05)
+		// the shift that best matches b to a is downward (positive)
+		best, bi := math.Inf(1), 0
+		for s := -40; s <= 40; s++ {
+			d := 0.0
+			for i := 40; i < len(a)-40; i++ {
+				d += math.Abs(b[i] - a[i-s])
+			}
+			if d < best {
+				best, bi = d, s
+			}
+		}
+		if bi <= 0 {
+			t.Fatalf("%s moves by %d steps, not down", kind, bi)
+		}
 	}
 }

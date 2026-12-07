@@ -114,7 +114,7 @@ func (s *Scene) addLegacyPrefabs() {
 		b := s.newPrefab(name, "nature", 3, 3, 6)
 		b.put(1, 1, 0, "trunk").put(1, 1, 1, "trunk-top")
 		// the crown is grown in the finer grid (Upgrade)
-		b.p.crowns = append(b.p.crowns, crown{c: Vec3{1.5, 1.5, 3.9}, r: Vec3{1.5, 1.5, 2.1}, leaf: s.id(leaf)})
+		b.p.crowns = append(b.p.crowns, crown{c: Vec3{1.5, 1.5, 3.8}, r: Vec3{1.45, 1.45, 2.1}, leaf: s.id(leaf), seed: len(name)})
 	}
 	tree("tree", "leaves")
 	tree("tree-pink", "pink")

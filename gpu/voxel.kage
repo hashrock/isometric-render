@@ -556,7 +556,7 @@ func weather(col vec3, pos vec2, hitW float) vec3 {
 		}
 		if Weather.x < 1.5 {
 			aa := a.x - a.y*0.1
-			bb := a.y + Time*7 + k*13.7
+			bb := a.y - Time*7 + k*13.7
 			ci := floor(aa / 0.5)
 			cj := floor(bb / 2.4)
 			h := whash(vec3(ci, cj, k))
@@ -571,7 +571,7 @@ func weather(col vec3, pos vec2, hitW float) vec3 {
 			}
 		} else {
 			aa := a.x + 0.18*sin(Time*1.2+k*1.7+a.y*0.9)
-			bb := a.y + Time*0.9 + k*13.7
+			bb := a.y - Time*0.9 + k*13.7
 			ci := floor(aa / 0.6)
 			cj := floor(bb / 0.6)
 			h := whash(vec3(ci, cj, k))

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 )
@@ -333,24 +334,63 @@ func (s *Scene) Upgrade() {
 	s.Camera.Zoom /= Scale
 }
 
-// crown is a round mass of leaves, an ellipsoid at c with radii r (in
-// cells). Samples in the old scale leave them out and Upgrade grows them
-// in the finer grid, so they come out round instead of as doubled blocks.
+// crown is a mass of leaves within the ellipsoid at c with radii r (in
+// cells): a few balls that melt into each other like metaballs, a big
+// one in the middle and smaller ones bulging around and on top. Samples
+// in the old scale leave crowns out and Upgrade grows them in the finer
+// grid, so they come out soft instead of as doubled blocks.
 type crown struct {
 	c, r Vec3
 	leaf ID
+	seed int
+}
+
+// ball is a metaball, in the crown's unit space.
+type ball struct {
+	c Vec3
+	r float64
+}
+
+// balls lays out the crown's metaballs.
+func (c crown) balls() []ball {
+	bs := []ball{{Vec3{0, 0, -0.05}, 0.62}}
+	n := 4 + int(hash(c.seed, 1, 0)%2)
+	a0 := hashf(c.seed, 2, 0) * 2 * math.Pi
+	for i := range n {
+		a := a0 + float64(i)*2*math.Pi/float64(n) + (hashf(c.seed, 3, i)-0.5)*0.6
+		d := 0.5 + 0.08*hashf(c.seed, 4, i)
+		z := -0.2 + 0.35*hashf(c.seed, 5, i)
+		bs = append(bs, ball{Vec3{d * math.Cos(a), d * math.Sin(a), z}, 0.36 + 0.1*hashf(c.seed, 6, i)})
+	}
+	bs = append(bs, ball{Vec3{0.12 * (hashf(c.seed, 7, 0) - 0.5), 0.12 * (hashf(c.seed, 8, 0) - 0.5), 0.45}, 0.42})
+	return bs
+}
+
+// field is the summed metaball field at q (unit space): each ball adds
+// (1 - d²/R²)², R = 1.6 r, so a lone ball's surface is at r and nearby
+// balls swell into each other.
+func field(bs []ball, q Vec3) float64 {
+	f := 0.0
+	for _, b := range bs {
+		R := 1.6 * b.r
+		d2 := q.Sub(b.c).Dot(q.Sub(b.c)) / (R * R)
+		if d2 < 1 {
+			f += (1 - d2) * (1 - d2)
+		}
+	}
+	return f
 }
 
 // grow fills the crown's cells that get is 0 for (it does not cut into a
 // trunk), with a little jitter at the rim.
 func (c crown) grow(get func(x, y, z int) ID, set func(x, y, z int, v ID)) {
+	bs := c.balls()
+	const iso = (1 - 1/2.56) * (1 - 1/2.56) // a lone ball's surface
 	for z := int(c.c.Z - c.r.Z - 1); z <= int(c.c.Z+c.r.Z+1); z++ {
 		for y := int(c.c.Y - c.r.Y - 1); y <= int(c.c.Y+c.r.Y+1); y++ {
 			for x := int(c.c.X - c.r.X - 1); x <= int(c.c.X+c.r.X+1); x++ {
-				dx := (float64(x) + 0.5 - c.c.X) / c.r.X
-				dy := (float64(y) + 0.5 - c.c.Y) / c.r.Y
-				dz := (float64(z) + 0.5 - c.c.Z) / c.r.Z
-				if dx*dx+dy*dy+dz*dz > 0.92+0.16*hashf(x, y, z) || get(x, y, z) != 0 {
+				q := Vec3{(float64(x) + 0.5 - c.c.X) / c.r.X, (float64(y) + 0.5 - c.c.Y) / c.r.Y, (float64(z) + 0.5 - c.c.Z) / c.r.Z}
+				if field(bs, q) < iso*(0.94+0.12*hashf(x, y, z)) || get(x, y, z) != 0 {
 					continue
 				}
 				set(x, y, z, c.leaf)
@@ -363,7 +403,8 @@ func (c crown) scaled(old []ID) crown {
 	if int(c.leaf) < len(old) {
 		c.leaf = old[c.leaf]
 	}
-	return crown{c: c.c.Mul(Scale), r: c.r.Mul(Scale), leaf: c.leaf}
+	c.c, c.r = c.c.Mul(Scale), c.r.Mul(Scale)
+	return c
 }
 
 func scaleCell(a [3]int) [3]int { return [3]int{a[0] * Scale, a[1] * Scale, a[2] * Scale} }
