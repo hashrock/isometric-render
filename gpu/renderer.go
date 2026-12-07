@@ -335,8 +335,9 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		fx, fy, fd := v.Project(e.Pos)
 		fx, fy = fx*k, fy*k
 		w, h := float64(fr.W)*px, float64(fr.H)*px
+		foot := sp.Def.FootY * px
 		i := n * 4
-		rect[i], rect[i+1], rect[i+2], rect[i+3] = float32(fx-w/2), float32(fy-h), float32(w), float32(h)
+		rect[i], rect[i+1], rect[i+2], rect[i+3] = float32(fx-w/2), float32(fy+foot-h), float32(w), float32(h)
 		copy(src[i:], at[:])
 		sil := float32(0)
 		if e.Silhouette {
@@ -352,7 +353,7 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		if e.Shadow == nil || *e.Shadow {
 			tint[i+3] = float32(math.Max(0.32*scale*float64(fr.W)/sp.Def.PPU, 0.2))
 		}
-		feet[i], feet[i+1], feet[i+2] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z)
+		feet[i], feet[i+1], feet[i+2], feet[i+3] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z), float32(foot)
 		n++
 	}
 	u["NSpr"] = n

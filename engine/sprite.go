@@ -22,6 +22,8 @@ import (
 //   - "grid":     frames in rows and columns, read row by row
 //   - "rpgmaker": 3 columns × 4 rows (down, left, right, up), a walk cycle
 //     1-0-1-2 when moving, column 1 when still — the RPG Maker character format
+//   - "dir8":     8 rows, one per screen heading (row r faces r×45° on the
+//     screen: 0 right, 90 down), of 5 frames: standing, then a walk cycle
 //   - "gif":      an animated GIF, its own frame delays
 type SpriteDef struct {
 	Name   string  `json:"name"`
@@ -31,7 +33,14 @@ type SpriteDef struct {
 	FrameH int     `json:"frameH,omitempty"`
 	FPS    float64 `json:"fps,omitempty"`
 	PPU    float64 `json:"ppu,omitempty"` // art pixels per block height
+	// FootY is how far above a frame's bottom the feet are, in art pixels:
+	// for art whose ground footprint reaches nearer than the feet.
+	FootY float64 `json:"footY,omitempty"`
 }
+
+// Character reports whether the sprite is a character that walks: one
+// with a frame for each heading.
+func (d SpriteDef) Character() bool { return d.Layout == "rpgmaker" || d.Layout == "dir8" }
 
 // Sprite is a loaded asset: its frames in linear premultiplied color.
 type Sprite struct {
@@ -116,6 +125,8 @@ func LoadSprite(def SpriteDef, dir string) (*Sprite, error) {
 	switch def.Layout {
 	case "rpgmaker":
 		cols, rows = 3, 4
+	case "dir8":
+		cols, rows = 5, 8
 	case "strip", "":
 		if def.FrameW <= 0 {
 			def.FrameW = b.Dy()
@@ -212,6 +223,15 @@ func (s *Sprite) FrameAt(e *Entity, v *View, t float64) *SpriteFrame {
 			col = [4]int{1, 0, 1, 2}[int(t*s.Def.FPS)%4]
 		}
 		return s.Frames[min(row*3+col, n-1)]
+	case "dir8":
+		a := e.Facing * math.Pi / 180
+		dx, dy := v.ScreenDir(math.Cos(a), math.Sin(a))
+		row := int(math.Round(math.Atan2(dy*2, dx)/(math.Pi/4))) & 7
+		col := 0
+		if e.Moving {
+			col = 1 + int(t*s.Def.FPS)%4
+		}
+		return s.Frames[min(row*5+col, n-1)]
 	}
 	return s.Frames[int(t*s.Def.FPS)%n]
 }
@@ -258,14 +278,20 @@ func Composite(dst *image.RGBA, f *Frame, L *Lighter, ents []Entity, sprites map
 		px := K * S / sp.Def.PPU * scale // screen pixels per art pixel
 		fx, fy, fd := v.Project(e.Pos)
 		w, h := float64(fr.W)*px, float64(fr.H)*px
-		x0, y0 := int(math.Floor(fx-w/2)), int(math.Floor(fy-h))
-		x1, y1 := int(math.Ceil(fx+w/2)), int(math.Ceil(fy))
+		bot := fy + sp.Def.FootY*px // the frame's bottom
+		x0, y0 := int(math.Floor(fx-w/2)), int(math.Floor(bot-h))
+		x1, y1 := int(math.Ceil(fx+w/2)), int(math.Ceil(bot))
 		for y := max(y0, 0); y < min(y1, f.H); y++ {
-			ay := int((float64(y) + 0.5 - (fy - h)) / px)
+			ay := int((float64(y) + 0.5 - (bot - h)) / px)
 			if ay < 0 || ay >= fr.H {
 				continue
 			}
 			hgt := (fy - float64(y) - 0.5) / (K * S) // world height above the feet
+			if hgt < 0 {
+				// below the feet on the screen: on the ground nearer the
+				// viewer, where depth grows three times as fast
+				hgt *= -3
+			}
 			sd := float32(fd + hgt*v.D.Z + 0.35)
 			for x := max(x0, 0); x < min(x1, f.W); x++ {
 				ax := int((float64(x) + 0.5 - (fx - w/2)) / px)

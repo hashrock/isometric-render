@@ -67,6 +67,12 @@ func DemoScene(size int) *Scene {
 			e.Pos.Z++
 		}
 	}
+	// the cat sits on flat ground, not in a dip the steps would hide it in
+	for i := range s.Entities {
+		if e := &s.Entities[i]; e.Sprite == "cat" {
+			e.Pos = flatSpot(w, e.Pos, 2, 8)
+		}
+	}
 	for i := range s.Lights {
 		l := &s.Lights[i]
 		if x, y := int(l.Pos.X), int(l.Pos.Y); up[x+y*w.W] {
@@ -74,6 +80,35 @@ func DemoScene(size int) *Scene {
 		}
 	}
 	return s
+}
+
+// flatSpot returns the nearest place to p, within reach cells, whose
+// columns within r all stand as high and open to the sky: the middle of
+// a cell on that ground. p if there is none.
+func flatSpot(w *World, p Vec3, r, reach int) Vec3 {
+	px, py := int(p.X), int(p.Y)
+	best, bd := p, math.Inf(1)
+	for y := py - reach; y <= py+reach; y++ {
+		for x := px - reach; x <= px+reach; x++ {
+			h := w.Height(x, y)
+			if h <= 0 || w.Get(x, y, h-1) == BWater {
+				continue
+			}
+			ok := true
+			for j := y - r; j <= y+r && ok; j++ {
+				for i := x - r; i <= x+r; i++ {
+					if i < 0 || j < 0 || i >= w.W || j >= w.D || w.Height(i, j) != h {
+						ok = false
+						break
+					}
+				}
+			}
+			if d := math.Hypot(float64(x-px), float64(y-py)); ok && d < bd {
+				best, bd = V(float64(x)+0.5, float64(y)+0.5, float64(h)), d
+			}
+		}
+	}
+	return best
 }
 
 func demoLegacy(size int) *Scene {
@@ -213,6 +248,7 @@ func demoLegacy(size int) *Scene {
 	}
 	s.Camera = Camera{Focus: Vec3{c, c, 3}, Zoom: 20}
 	s.Defs = []SpriteDef{
+		catDef(),
 		{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", FPS: 6, PPU: 12},
 		{Name: "slime", Src: "builtin:slime", Layout: "strip", FrameW: 16, FPS: 5, PPU: 12},
 		{Name: "flame", Src: "builtin:flame", Layout: "gif", PPU: 12},
@@ -224,7 +260,7 @@ func demoLegacy(size int) *Scene {
 		}
 		s.Entities = append(s.Entities, e)
 	}
-	put("hero", "hero", hx+3, hy+8, 90, func(e *Entity) { e.Silhouette = true })
+	put("cat", "cat", hx+3, hy+8, 90, func(e *Entity) { e.Silhouette = true })
 	put("slime", "slime", hx+8, hy+9, 180, nil)
 	fx, fy := hx-3, hy+8
 	put("campfire", "flame", fx, fy, 0, func(e *Entity) { e.Glow = 3; f := false; e.Shadow = &f })

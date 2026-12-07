@@ -275,7 +275,7 @@ func roomLegacy() *Scene {
 	s.Camera = Camera{Focus: V(7, 6, 2), Zoom: 26}
 	s.Defs = defaultDefs()
 	s.Entities = []Entity{
-		{Name: "hero", Sprite: "hero", Pos: V(6.5, 4.5, 1), Facing: 90, Silhouette: true},
+		{Name: "cat", Sprite: "cat", Pos: V(6.5, 4.5, 1), Facing: 90, Silhouette: true},
 		{Name: "slime", Sprite: "slime", Pos: V(9.5, 6.5, 1)},
 	}
 	return s
@@ -283,6 +283,7 @@ func roomLegacy() *Scene {
 
 func defaultDefs() []SpriteDef {
 	return []SpriteDef{
+		catDef(),
 		{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", PPU: 12, FPS: 6},
 		{Name: "slime", Src: "builtin:slime", Layout: "strip", FrameW: 16, FrameH: 16, PPU: 14, FPS: 5},
 		{Name: "flame", Src: "builtin:flame", Layout: "gif", PPU: 14},
@@ -348,7 +349,7 @@ func townLegacy() *Scene {
 	s.Camera = Camera{Focus: V(20, 20, 2), Zoom: 11}
 	s.Defs = defaultDefs()
 	s.Entities = []Entity{
-		{Name: "hero", Sprite: "hero", Pos: V(18.5, 24.5, 1), Facing: 90, Silhouette: true},
+		{Name: "cat", Sprite: "cat", Pos: V(18.5, 24.5, 1), Facing: 90, Silhouette: true},
 		{Name: "slime", Sprite: "slime", Pos: V(30.5, 27.0, 1)},
 	}
 	return s
@@ -418,6 +419,6 @@ func cityLegacy() *Scene {
 	s.Env = EnvPreset("night")
 	s.Camera = Camera{Focus: V(24, 24, 4), Zoom: 9}
 	s.Defs = defaultDefs()
-	s.Entities = []Entity{{Name: "hero", Sprite: "hero", Pos: V(17.5, 26.5, 1), Facing: 90, Silhouette: true}}
+	s.Entities = []Entity{{Name: "cat", Sprite: "cat", Pos: V(17.5, 26.5, 1), Facing: 90, Silhouette: true}}
 	return s
 }

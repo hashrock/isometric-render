@@ -45,13 +45,16 @@ func TestSceneRoundTrip(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	for _, name := range []string{"hero", "slime", "flame"} {
+	for _, name := range []string{"cat", "hero", "slime", "flame"} {
 		if sp[name] == nil || len(sp[name].Frames) == 0 {
 			t.Fatalf("sprite %s did not load", name)
 		}
 	}
 	if n := len(sp["hero"].Frames); n != 12 {
 		t.Fatalf("hero has %d frames, want 12", n)
+	}
+	if n := len(sp["cat"].Frames); n != 40 {
+		t.Fatalf("cat has %d frames, want 40", n)
 	}
 	if sp["flame"].Def.Layout != "gif" || len(sp["flame"].Frames) != 6 {
 		t.Fatalf("flame gif: %s, %d frames", sp["flame"].Def.Layout, len(sp["flame"].Frames))
@@ -370,5 +373,36 @@ func TestGIF(t *testing.T) {
 	}
 	if bytes.Equal(g.Image[0].Pix, g.Image[2].Pix) {
 		t.Fatal("frames 0 and 2 are the same")
+	}
+}
+
+// TestCatFacesItsWay: the cat's frame turns with its heading and with the
+// camera, and walks only when moving.
+func TestCatFacesItsWay(t *testing.T) {
+	sp, err := LoadSprite(catDef(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Camera{Zoom: 20}.Bind(100, 100)
+	seen := map[*SpriteFrame]bool{}
+	for h := 0.0; h < 360; h += 45 {
+		e := Entity{Facing: h}
+		seen[sp.FrameAt(&e, &v, 0)] = true
+	}
+	if len(seen) != 8 {
+		t.Fatalf("%d standing frames for 8 headings", len(seen))
+	}
+	e := Entity{Facing: 0}
+	v2 := Camera{Zoom: 20, Angle: 90}.Bind(100, 100)
+	if sp.FrameAt(&e, &v, 0) == sp.FrameAt(&e, &v2, 0) {
+		t.Fatal("turning the camera does not turn the cat")
+	}
+	e.Moving = true
+	walk := map[*SpriteFrame]bool{}
+	for i := range 8 {
+		walk[sp.FrameAt(&e, &v, float64(i)/8)] = true
+	}
+	if len(walk) != 4 {
+		t.Fatalf("%d walking frames, want 4", len(walk))
 	}
 }

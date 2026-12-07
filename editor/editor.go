@@ -505,7 +505,7 @@ func (e *Editor) addEntity(p engine.Vec3) {
 		}
 	}
 	en := engine.Entity{Name: fmt.Sprintf("%s%d", name, n), Sprite: name, Pos: p, Facing: 90}
-	if sp, _ := e.Scene.Sprites(); sp[name] != nil && sp[name].Def.Layout == "rpgmaker" {
+	if sp, _ := e.Scene.Sprites(); sp[name] != nil && sp[name].Def.Character() {
 		en.Silhouette = true
 	}
 	e.Scene.Entities = append(e.Scene.Entities, en)

@@ -389,7 +389,7 @@ func (e *Editor) hero() *engine.Entity {
 	sp, _ := e.Scene.Sprites()
 	for i := range e.Scene.Entities {
 		en := &e.Scene.Entities[i]
-		if s := sp[en.Sprite]; s != nil && s.Def.Layout == "rpgmaker" {
+		if s := sp[en.Sprite]; s != nil && s.Def.Character() {
 			return en
 		}
 	}

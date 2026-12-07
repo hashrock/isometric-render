@@ -22,6 +22,8 @@ func BuiltinAsset(name string) ([]byte, error) {
 		err = png.Encode(&buf, slimeStrip())
 	case "flame":
 		err = gif.EncodeAll(&buf, flameGIF())
+	case "cat":
+		err = png.Encode(&buf, catSheet())
 	default:
 		return nil, fmt.Errorf("no built-in asset %q", name)
 	}
@@ -29,7 +31,7 @@ func BuiltinAsset(name string) ([]byte, error) {
 }
 
 // BuiltinNames lists the built-in assets and their file names.
-var BuiltinNames = map[string]string{"hero": "hero.png", "slime": "slime.png", "flame": "flame.gif"}
+var BuiltinNames = map[string]string{"hero": "hero.png", "slime": "slime.png", "flame": "flame.gif", "cat": "cat.png"}
 
 func rgbHex(s string) color.RGBA {
 	return color.RGBA{uint8(hexByte(s[1])<<4 | hexByte(s[2])), uint8(hexByte(s[3])<<4 | hexByte(s[4])), uint8(hexByte(s[5])<<4 | hexByte(s[6])), 255}

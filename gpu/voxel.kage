@@ -1037,7 +1037,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		if c.a <= 0 {
 			continue
 		}
-		sd := a.x + (r.y+r.w-pos.y)*a.y + 0.35
+		up := r.y + r.w - SprFeet[i].w - pos.y
+		if up < 0 {
+			up *= -3 // below the feet: on the ground nearer the viewer
+		}
+		sd := a.x + up*a.y + 0.35
 		if hit && hdepth > sd {
 			if a.z > 0 && hdepth > sd+0.6 && c.a > 0.5 {
 				out = out*0.55 + vec3(0.667, 0.804, 1.0)*0.45*vec3(1)

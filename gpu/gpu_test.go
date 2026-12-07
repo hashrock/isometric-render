@@ -222,3 +222,46 @@ func TestWeather(t *testing.T) {
 		}
 	}
 }
+
+// TestCatMatchesCPU: the voxel cat, its feet above its frame's bottom and
+// a wall hiding part of it, looks the same from the shader and the CPU.
+func TestCatMatchesCPU(t *testing.T) {
+	sc := engine.NewScene(12, 12, 6)
+	sc.World.Fill(0, 0, 0, 11, 11, 0, engine.BWhite)
+	sc.World.Fill(7, 4, 1, 7, 8, 2, engine.BBrick) // a low wall before it
+	sc.Env.Bloom = 0
+	sc.Defs = []engine.SpriteDef{{Name: "cat", Src: "builtin:cat", Layout: "dir8", PPU: 24, FPS: 8, FootY: 20}}
+	sc.Entities = []engine.Entity{{Name: "c", Sprite: "cat", Pos: engine.V(5.5, 6.5, 1), Facing: 120}}
+	sc.Camera = engine.Camera{Focus: engine.V(6, 6, 1.5), Zoom: 30}
+	L := sc.Lighter(engine.QualityDraft)
+	lm := L.Bake()
+	const w, h = 240, 180
+	fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1})
+	cpu := image.NewRGBA(fr.Img.Bounds())
+	copy(cpu.Pix, fr.Img.Pix)
+	sp, _ := sc.Sprites()
+	engine.Composite(cpu, fr, L, sc.Entities, sp, 0)
+	got := shade(sc, lm, L, w, h)
+	save("cat-cpu", cpu)
+	save("cat-gpu", got)
+	// the cat's pixels: where the CPU picture changed with the cat drawn
+	var sum float64
+	n := 0
+	for i := 0; i < len(got.Pix); i += 4 {
+		if cpu.Pix[i] == fr.Img.Pix[i] && cpu.Pix[i+1] == fr.Img.Pix[i+1] {
+			continue
+		}
+		n++
+		for c := range 3 {
+			sum += math.Abs(float64(cpu.Pix[i+c]) - float64(got.Pix[i+c]))
+		}
+	}
+	if n < 200 {
+		t.Fatalf("the cat covers only %d pixels", n)
+	}
+	mean := sum / float64(3*n)
+	t.Logf("cat: %d pixels, mean difference %.2f", n, mean)
+	if mean > 12 {
+		t.Fatalf("the shader draws the cat differently (mean %.2f)", mean)
+	}
+}
