@@ -97,9 +97,14 @@ func (v *View) Pick(w *World, sx, sy float64) (FaceRef, bool) {
 	far := float64(w.W + w.D + w.H)
 	// start beyond the world on the viewer's side, look away from the viewer
 	o := p.Add(d.Mul(2 * far))
-	hit, _, c, f := w.Raycast(o, d.Mul(-1), 4*far, [3]int{-1, -1, -1})
-	if !hit || f < 0 {
+	h := w.Trace(o, d.Mul(-1), 4*far, [3]int{-1, -1, -1})
+	if !h.Hit || h.Face < 0 {
 		return FaceRef{}, false
 	}
-	return FaceRef{int16(c[0]), int16(c[1]), int16(c[2]), uint8(f)}, true
+	return h.Ref(), true
+}
+
+// Ref names the face a hit landed on.
+func (h Hit) Ref() FaceRef {
+	return FaceRef{X: int16(h.Cell[0]), Y: int16(h.Cell[1]), Z: int16(h.Cell[2]), F: uint8(h.Face), S: uint8(h.Sub + 1)}
 }

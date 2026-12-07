@@ -2,6 +2,7 @@
 //
 //	go tool mygo dev            # run with live reload
 //	go run . [scene.json]       # run, opening a scene
+//	go run . room|town|city     # run, opening a sample
 package main
 
 import (
@@ -16,7 +17,9 @@ import (
 
 func main() {
 	sc, path := engine.DemoScene(32), ""
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && engine.Sample(os.Args[1]) != nil {
+		sc = engine.Sample(os.Args[1])
+	} else if len(os.Args) > 1 {
 		s, err := engine.Load(os.Args[1])
 		if err != nil {
 			log.Fatal(err)

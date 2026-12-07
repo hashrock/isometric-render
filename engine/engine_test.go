@@ -66,7 +66,7 @@ func TestProjectPick(t *testing.T) {
 		fr := Render(s.World, lm, s.Env, s.Camera, RenderOpts{W: 400, H: 300, SSAA: 1})
 		x, y, _ := fr.View.Project(V(4.5, 4.5, 2))
 		f, ok := fr.Pick(int(x), int(y))
-		if !ok || f != (FaceRef{4, 4, 1, FacePZ}) {
+		if !ok || f != (FaceRef{X: 4, Y: 4, Z: 1, F: FacePZ}) {
 			t.Fatalf("angle %v: picked %+v %v", angle, f, ok)
 		}
 		p := fr.View.OnPlane(x, y, 2)
@@ -121,5 +121,156 @@ func TestRayPickMatchesRaster(t *testing.T) {
 		if float64(bad)/float64(n) > 0.02 {
 			t.Fatalf("angle %v: %d of %d pixels pick another face", a, bad, n)
 		}
+	}
+}
+
+func TestPartSlab(t *testing.T) {
+	w := NewWorld(6, 6, 4)
+	w.Fill(0, 0, 0, 5, 5, 0, BStone)
+	slab := w.NewPart("slab", 0)
+	pb := w.Palette[slab].Part
+	for i := range pb {
+		if _, _, sz := SubCoords(i); sz < 2 {
+			pb[i] = BPlanks
+		}
+	}
+	w.UpdatePart(slab)
+	w.Set(2, 2, 1, slab)
+	// a ray straight down lands on the slab's top, half way up the cell
+	h := w.Trace(V(2.5, 2.5, 3.9), V(0, 0, -1), 10, noSkip)
+	if !h.Hit || h.Cell != [3]int{2, 2, 1} || h.ID != BPlanks || h.Face != FacePZ || math.Abs(h.T-2.4) > 1e-6 {
+		t.Fatalf("slab hit %+v", h)
+	}
+	// the stone under the slab still shows its top to the side, and the slab faces are lit
+	L := NewLighter(w, EnvPreset("day"), nil, QualityDraft)
+	lm := L.Bake()
+	fi := lm.FaceIndex(w, h.Ref())
+	if fi < 0 || lm.Faces[fi] != h.Ref() {
+		t.Fatalf("face index %d for %+v", fi, h.Ref())
+	}
+	if c := lm.SampleFace(fi, 0.5, 0.5); c.MaxComp() < 0.5 {
+		t.Fatalf("slab top is dark: %v", c)
+	}
+	// the stone top under the slab is not a face (covered by the part? no: parts are not opaque)
+	if lm.Index[w.idx(2, 2, 0)*6+FacePZ] < 0 {
+		t.Fatal("the floor under a part lost its top face")
+	}
+	fr := Render(w, lm, EnvPreset("day"), Camera{Focus: V(3, 3, 1), Zoom: 30}, RenderOpts{W: 200, H: 150, SSAA: 1})
+	v := fr.View
+	x, y, _ := v.Project(V(2.5, 2.5, 1.5))
+	got, ok := fr.Pick(int(x), int(y))
+	if !ok || got.S == 0 || w.Material(got) != BPlanks {
+		t.Fatalf("render pick %+v %v", got, ok)
+	}
+}
+
+func TestLibrary(t *testing.T) {
+	pal := DefaultPalette()
+	seen := map[string]bool{}
+	for _, b := range pal {
+		if seen[b.Name] {
+			t.Errorf("two palette entries named %q", b.Name)
+		}
+		seen[b.Name] = true
+	}
+	if len(pal) > MaxPalette {
+		t.Fatalf("palette of %d entries", len(pal))
+	}
+	for _, name := range SampleNames {
+		s := Sample(name)
+		w, owner := s.Build()
+		n := 0
+		for _, o := range owner {
+			if o >= 0 {
+				n++
+			}
+		}
+		if len(s.Instances) > 0 && n == 0 {
+			t.Errorf("%s: instances placed nothing", name)
+		}
+		if w.Count() < 100 {
+			t.Errorf("%s: only %d blocks", name, w.Count())
+		}
+	}
+}
+
+func TestTurns(t *testing.T) {
+	for r := range 4 {
+		for y := range 3 {
+			for x := range 5 {
+				tx, ty := TurnXY(x, y, 5, 3, r)
+				if ux, uy := UnturnXY(tx, ty, 5, 3, r); ux != x || uy != y {
+					t.Fatalf("turn %d: %d,%d -> %d,%d -> %d,%d", r, x, y, tx, ty, ux, uy)
+				}
+			}
+		}
+	}
+	// a part turned four times is itself
+	p := DefaultPalette()
+	var chair []uint8
+	for _, b := range p {
+		if b.Name == "chair" {
+			chair = b.Part
+		}
+	}
+	v := chair
+	for range 4 {
+		v = TurnPart(v)
+	}
+	if string(v) != string(chair) {
+		t.Fatal("four quarter turns changed the chair")
+	}
+}
+
+func TestPartText(t *testing.T) {
+	w := NewWorld(2, 2, 2)
+	src := `name: lantern
+tags: town
+turn: yes
+legend: m=metal b=bulb k=black
+layer 0
+.mm.
+.mm.
+....
+....
+layer 2
+.bb.
+.bb.
+....
+....
+layer 3
+kkkk
+kkkk
+kkkk
+kkkk
+`
+	d, err := ParsePart(w.Palette, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddPart(d); err != nil {
+		t.Fatal(err)
+	}
+	id := w.Named("lantern")
+	if id == 0 || w.Named("lantern@e") == 0 {
+		t.Fatal("the part or its turns are missing")
+	}
+	if got := w.Palette[id].Part[SubIndex(1, 0, 2)]; got != w.Named("bulb") {
+		t.Fatalf("sub-voxel 1,0,2 is %d", got)
+	}
+	// written back and read again, it is the same part
+	d2, err := ParsePart(w.Palette, w.PartText(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(d2.Sub) != string(d.Sub) || !d2.Turn || d2.Tags != "town" {
+		t.Fatalf("round trip changed the part:\n%s", w.PartText(id))
+	}
+	// adding it again changes it in place, so placed copies follow
+	n := len(w.Palette)
+	d.Sub[0] = BStone
+	w.AddPart(d)
+	if len(w.Palette) != n || w.Palette[id].Part[0] != BStone {
+		t.Fatal("re-adding the part did not update it in place")
 	}
 }

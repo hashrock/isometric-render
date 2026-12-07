@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"math/bits"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -84,15 +85,51 @@ var (
 // bilinearly when shading, so lighting is smooth across faces.
 type Lightmap struct {
 	N     int
-	Index []int32 // per cell*6+face: offset into Data / (N+1)², or -1
+	Index []int32 // per cell*6+face of a whole block: offset into Data / (N+1)², or -1
+	Sub   []int32 // per cell of a part: its first face; the faces of its sub-voxels follow in order
 	Data  []Vec3
 	Faces []FaceRef
 }
 
-// FaceRef names a face of a block.
+// FaceRef names a face of a block, or of sub-voxel S-1 of a part (S > 0).
 type FaceRef struct {
 	X, Y, Z int16
 	F       uint8
+	S       uint8
+}
+
+// FaceIndex returns the lightmap face of fr, or -1.
+func (lm *Lightmap) FaceIndex(w *World, fr FaceRef) int {
+	c := w.idx(int(fr.X), int(fr.Y), int(fr.Z))
+	if fr.S == 0 {
+		return int(lm.Index[c*6+int(fr.F)])
+	}
+	base := lm.Sub[c]
+	bt := w.Block(w.Vox[c])
+	if base < 0 || bt == nil || !bt.IsPart() {
+		return -1
+	}
+	mask, prefix := bt.PartMask(int(fr.S) - 1)
+	if mask&(1<<fr.F) == 0 {
+		return -1
+	}
+	return int(base) + int(prefix) + bits.OnesCount8(mask&(1<<fr.F-1))
+}
+
+// SampleFace interpolates face fi of the lightmap at uv.
+func (lm *Lightmap) SampleFace(fi int, u, v float64) Vec3 {
+	if fi < 0 {
+		return Vec3{}
+	}
+	n := lm.N
+	s := n + 1
+	d := lm.Data[fi*s*s:]
+	fu, fv := clamp01(u)*float64(n), clamp01(v)*float64(n)
+	iu, iv := min(int(fu), n-1), min(int(fv), n-1)
+	tu, tv := fu-float64(iu), fv-float64(iv)
+	a := d[iv*s+iu].Lerp(d[iv*s+iu+1], tu)
+	b := d[(iv+1)*s+iu].Lerp(d[(iv+1)*s+iu+1], tu)
+	return a.Lerp(b, tv)
 }
 
 // Sample interpolates the lightmap of a face at uv.
@@ -147,7 +184,36 @@ func NewLighter(w *World, env Env, lights []PointLight, q Quality) *Lighter {
 		for y := range w.D {
 			for x := range w.W {
 				b := w.Block(w.Get(x, y, z))
-				if b == nil || !b.Emissive() {
+				if b != nil && b.IsPart() {
+					// one light per part, at the middle of its glowing sub-voxels
+					var sum, col Vec3
+					n := 0
+					emit, r := 0.0, 0.0
+					for i, m := range b.Part {
+						mb := w.Block(m)
+						if mb == nil || !mb.Emissive() || mb.Radius < 0 {
+							continue
+						}
+						sx, sy, sz := SubCoords(i)
+						sum = sum.Add(Vec3{float64(sx) + 0.5, float64(sy) + 0.5, float64(sz) + 0.5}.Mul(1.0 / Sub))
+						col = col.Add(Hex(mb.Color).Mul(mb.Emit))
+						emit, r = max(emit, mb.Emit), max(r, mb.Radius)
+						n++
+					}
+					if n == 0 {
+						continue
+					}
+					k := min(1, math.Sqrt(float64(n)/8)) * 0.9 / float64(n)
+					if r <= 0 {
+						r = 8
+					}
+					L.Lights = append(L.Lights, PointLight{
+						Pos: Vec3{float64(x), float64(y), float64(z)}.Add(sum.Mul(1 / float64(n))), Radius: r * min(1, 0.55+float64(n)/16),
+						Size: 0.2, color: col.Mul(k), skip: [3]int{x, y, z},
+					})
+					continue
+				}
+				if b == nil || !b.Emissive() || b.Radius < 0 {
 					continue
 				}
 				r := b.Radius
@@ -210,11 +276,11 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 		var sky Vec3
 		for _, sd := range L.skyDirs {
 			d := t.Mul(sd.X).Add(b.Mul(sd.Y)).Add(n.Mul(sd.Z))
-			hit, _, cell, face := w.Raycast(p, d, L.Q.SkyDist, noSkip)
-			if hit {
-				v := w.Get(cell[0], cell[1], cell[2])
+			h := w.Trace(p, d, L.Q.SkyDist, noSkip)
+			if h.Hit {
+				v := h.ID
 				k := 0.55
-				if face == FacePZ {
+				if h.Face == FacePZ {
 					k = 1
 				}
 				sky = sky.Add(L.albedo[v].Hadamard(L.bounceLight).Mul(k))
@@ -291,10 +357,24 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 	lm := L.Bake0()
 	s := lm.N + 1
 	var todo []int
+	same := old != nil && old.N == lm.N && len(old.Index) == len(lm.Index)
+	var oldSub map[FaceRef]int32
+	if same {
+		oldSub = map[FaceRef]int32{}
+		for i, fr := range old.Faces {
+			if fr.S > 0 {
+				oldSub[fr] = int32(i)
+			}
+		}
+	}
 	for i, fr := range lm.Faces {
-		oi := int32(-1)
-		if old != nil && old.N == lm.N && len(old.Index) == len(lm.Index) {
+		oi, ok := int32(-1), false
+		if same && fr.S == 0 {
 			oi = old.Index[L.W.idx(int(fr.X), int(fr.Y), int(fr.Z))*6+int(fr.F)]
+		} else if same {
+			if oi, ok = oldSub[fr]; !ok {
+				oi = -1
+			}
 		}
 		if oi < 0 || dirty(fr) {
 			todo = append(todo, i)
@@ -309,9 +389,12 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 // Bake0 lays out a lightmap without computing it.
 func (L *Lighter) Bake0() *Lightmap {
 	w := L.W
-	lm := &Lightmap{N: L.Q.Lattice, Index: make([]int32, w.W*w.D*w.H*6)}
+	lm := &Lightmap{N: L.Q.Lattice, Index: make([]int32, w.W*w.D*w.H*6), Sub: make([]int32, w.W*w.D*w.H)}
 	for i := range lm.Index {
 		lm.Index[i] = -1
+	}
+	for i := range lm.Sub {
+		lm.Sub[i] = -1
 	}
 	for z := range w.H {
 		for y := range w.D {
@@ -319,10 +402,22 @@ func (L *Lighter) Bake0() *Lightmap {
 				if !w.Solid(x, y, z) {
 					continue
 				}
+				if bt := w.Block(w.Get(x, y, z)); bt != nil && bt.IsPart() {
+					lm.Sub[w.idx(x, y, z)] = int32(len(lm.Faces))
+					for si := range bt.Part {
+						mask, _ := bt.PartMask(si)
+						for f := range 6 {
+							if mask&(1<<f) != 0 {
+								lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f), uint8(si + 1)})
+							}
+						}
+					}
+					continue
+				}
 				for f := range 6 {
 					if w.Exposed(x, y, z, f) {
 						lm.Index[w.idx(x, y, z)*6+f] = int32(len(lm.Faces))
-						lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f)})
+						lm.Faces = append(lm.Faces, FaceRef{X: int16(x), Y: int16(y), Z: int16(z), F: uint8(f)})
 					}
 				}
 			}
@@ -359,12 +454,20 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 					}
 					fr := lm.Faces[fi]
 					nrm := FaceNormal[fr.F]
-					out := lm.Data[fi*s*s:]
+					out := lm.Data[fi*s*s : (fi+1)*s*s]
+					off := 0.015
+					if fr.S > 0 {
+						off = 0.008
+						if L.W.subHidden(fr) {
+							clear(out)
+							continue
+						}
+					}
 					for j := range s {
 						for i := range s {
 							u := 0.03 + 0.94*float64(i)/float64(lm.N)
 							v := 0.03 + 0.94*float64(j)/float64(lm.N)
-							p := FacePoint(int(fr.X), int(fr.Y), int(fr.Z), int(fr.F), u, v).Add(nrm.Mul(0.015))
+							p := fr.Point(u, v).Add(nrm.Mul(off))
 							out[j*s+i] = L.At(p, nrm, false)
 						}
 					}

@@ -199,6 +199,7 @@ func DemoScene(size int) *Scene {
 	put("campfire", "flame", fx, fy, 0, func(e *Entity) { e.Glow = 3; f := false; e.Shadow = &f })
 	s.Lights = append(s.Lights, PointLight{Pos: Vec3{float64(fx) + 0.5, float64(fy) + 0.5, float64(w.Height(fx, fy)) + 0.6},
 		Color: "#ff9a48", Intensity: 6, Radius: 9, Size: 0.3})
+	s.AddLibraryPrefabs()
 	return s
 }
 

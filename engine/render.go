@@ -69,20 +69,21 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 				}
 				fr := lm.Faces[fi]
 				u, v := float64(uv[2*i]), float64(uv[2*i+1])
-				bx, by, bz, f := int(fr.X), int(fr.Y), int(fr.Z), int(fr.F)
-				bt := &w.Palette[w.Get(bx, by, bz)]
-				alb := bt.Albedo(faceTexKind(f), u, v)
+				bx, by, f := int(fr.X), int(fr.Y), int(fr.F)
+				bt := &w.Palette[w.Material(fr)]
+				tu, tv := fr.TexUV(u, v)
+				alb := bt.Albedo(faceTexKind(f), tu, tv)
 				var c Vec3
 				if bt.Emissive() {
 					c = alb.Mul(bt.Emit)
 				} else {
-					light := lm.Sample(w, bx, by, bz, f, u, v)
+					light := lm.SampleFace(int(fi), u, v)
 					c = alb.Hadamard(light)
 					if bt.Gloss > 0 && f == FacePZ {
-						c = c.Mul(1 - 0.4*bt.Gloss).Add(gloss(&g, light, u, v, bx, by).Mul(bt.Gloss * 0.6))
+						c = c.Mul(1 - 0.4*bt.Gloss).Add(gloss(&g, light, tu, tv, bx, by).Mul(bt.Gloss * 0.6))
 					}
 				}
-				if o.Grid > 0 && f == FacePZ {
+				if o.Grid > 0 && f == FacePZ && fr.S == 0 {
 					e := min(u, v, 1-u, 1-v)
 					if e < 0.04 {
 						c = c.Mul(1 - o.Grid*0.25)
@@ -181,13 +182,12 @@ func rasterize(w *World, lm *Lightmap, v *View, iw, ih int, depth []float32, fac
 	quads := make([]quad, 0, len(lm.Faces)/2)
 	for fi, fr := range lm.Faces {
 		f := int(fr.F)
-		if FaceNormal[f].Dot(v.D) <= 1e-6 {
+		if FaceNormal[f].Dot(v.D) <= 1e-6 || (fr.S > 0 && w.subHidden(fr)) {
 			continue
 		}
-		x, y, z := int(fr.X), int(fr.Y), int(fr.Z)
-		ox, oy, d0 := v.Project(FacePoint(x, y, z, f, 0, 0))
-		ux, uy, du := v.Project(FacePoint(x, y, z, f, 1, 0))
-		vx, vy, dv := v.Project(FacePoint(x, y, z, f, 0, 1))
+		ox, oy, d0 := v.Project(fr.Point(0, 0))
+		ux, uy, du := v.Project(fr.Point(1, 0))
+		vx, vy, dv := v.Project(fr.Point(0, 1))
 		q := quad{ox: ox, oy: oy, ax: ux - ox, ay: uy - oy, bx: vx - ox, by: vy - oy, d0: d0, da: du - d0, db: dv - d0, fi: int32(fi)}
 		det := q.ax*q.by - q.bx*q.ay
 		if math.Abs(det) < 1e-9 {

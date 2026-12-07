@@ -103,3 +103,43 @@ func TestContactShadow(t *testing.T) {
 		t.Fatalf("no contact shadow: near %v far %v", near, far)
 	}
 }
+
+// TestPartsMatchCPU renders the sample scenes, full of parts and prefabs,
+// with the shader and the CPU renderer.
+func TestPartsMatchCPU(t *testing.T) {
+	for _, name := range []string{"room", "town"} {
+		sc := engine.Sample(name)
+		sc.Env.Bloom = 0
+		const w, h = 220, 150
+		sc.Camera.Zoom *= 0.3
+		L := sc.Lighter(engine.QualityDraft)
+		lm := L.Bake()
+		fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1})
+		sc.Entities = nil
+		got := shadeWorld(sc, L.W, lm, L, w, h)
+		save(name+"-cpu", fr.Img)
+		save(name+"-gpu", got)
+		var sum float64
+		for i := 0; i < len(got.Pix); i += 4 {
+			for c := range 3 {
+				sum += math.Abs(float64(fr.Img.Pix[i+c]) - float64(got.Pix[i+c]))
+			}
+		}
+		mean := sum / float64(3*w*h)
+		t.Logf("%s: mean difference %.2f", name, mean)
+		if mean > 6 {
+			t.Fatalf("%s: the shader differs from the CPU renderer (mean %.2f)", name, mean)
+		}
+	}
+}
+
+func shadeWorld(sc *engine.Scene, world *engine.World, lm *engine.Lightmap, L *engine.Lighter, w, h int) *image.RGBA {
+	var r Renderer
+	sp, _ := sc.Sprites()
+	r.Upload(lm, world, lm, L, sp)
+	return ui.Render(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
+			r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Sprites: sp, Lighter: L})
+		})
+	}, w, h, 1)
+}

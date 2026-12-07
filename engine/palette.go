@@ -13,8 +13,16 @@ type BlockType struct {
 	Pattern string  `json:"pattern,omitempty"` // plain, grass, log, planks, brick, leaves, stone, sand, water, lamp
 	Noise   float64 `json:"noise,omitempty"`   // per-texel brightness variation, 0..1
 	Emit    float64 `json:"emit,omitempty"`    // emissive strength (HDR); >0 makes a light
-	Radius  float64 `json:"radius,omitempty"`  // light radius of an emissive block, in blocks
+	Radius  float64 `json:"radius,omitempty"`  // light radius of an emissive block, in blocks; < 0 glows without lighting
 	Gloss   float64 `json:"gloss,omitempty"`   // sky reflection and sun glint on the top face, 0..1
+	// Part, when set, makes the entry a part: Sub×Sub×Sub materials
+	// (indices of plain entries, 0 empty), x fastest then y then z.
+	Part []uint8 `json:"part,omitempty"`
+	Tags string  `json:"tags,omitempty"` // a group for the palette UI
+
+	partMask   [Sub * Sub * Sub]uint8
+	partPrefix [Sub * Sub * Sub]uint16
+	partFaces  int
 
 	tex       [3][TexSize * TexSize]Vec3 // top, side, bottom; linear
 	emitColor Vec3
@@ -27,8 +35,14 @@ const (
 	texBottom
 )
 
-// DefaultPalette is the built-in set of blocks.
+// DefaultPalette is the built-in set of blocks, then the library's
+// materials and sample parts.
 func DefaultPalette() []BlockType {
+	p := append(basePalette(), moreMaterials()...)
+	return append(p, libraryParts(p)...)
+}
+
+func basePalette() []BlockType {
 	return []BlockType{
 		{Name: "air"},
 		{Name: "grass", Color: "#8a5f3f", Top: "#79b851", Pattern: "grass", Noise: 0.12},
@@ -53,6 +67,9 @@ func DefaultPalette() []BlockType {
 func PrepPalette(p []BlockType) {
 	for i := range p {
 		p[i].build(i)
+		if p[i].IsPart() {
+			p[i].prepPart()
+		}
 	}
 }
 
@@ -133,6 +150,40 @@ func (b *BlockType) texel(seed, kind, x, y int, base, top Vec3) Vec3 {
 	case "water":
 		w := math.Sin(float64(x)*1.3+float64(y)*0.6) * 0.06
 		shade = 1 + w
+	case "glass":
+		if x == 0 || y == 0 || x == TexSize-1 || y == TexSize-1 {
+			shade = 0.8
+		} else if x+y == 6 || x+y == 7 {
+			shade = 1.18
+		}
+	case "tile":
+		if x%4 == 3 || y%4 == 3 {
+			shade = 0.86
+		}
+	case "fabric":
+		if (x+y)%2 == 0 {
+			shade = 0.95
+		}
+	case "shingle":
+		if y%2 == 1 {
+			shade = 0.8
+		} else if (x+(y/2)*2)%4 == 3 {
+			shade = 0.88
+		}
+	case "linex", "liney":
+		if kind == texTop {
+			a, l := x, y
+			if b.Pattern == "liney" {
+				a, l = y, x
+			}
+			if (l == 3 || l == 4) && a%8 >= 1 && a%8 <= 5 {
+				c = Hex("#f3f1e8")
+			}
+		}
+	case "zebra":
+		if kind == texTop && (x/2)%2 == 0 && y > 0 && y < TexSize-1 {
+			c = Hex("#f3f1e8")
+		}
 	case "lamp":
 		dx, dy := float64(x)-3.5, float64(y)-3.5
 		r := math.Max(math.Abs(dx), math.Abs(dy))

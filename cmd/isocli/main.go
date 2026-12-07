@@ -20,11 +20,11 @@ import (
 
 const usage = `isocli — isometric voxel engine CLI
 
-  new      -o scene.json [-preset demo|flat|empty] [-size 32]
+  new      -o scene.json [-preset demo|room|town|city|flat|empty] [-size 32]
   info     scene.json
   render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q high|draft -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4]
   sheet    scene.json -o out.png   four camera angles × (day, sunset, night) in one image
-  set      scene.json x y z block       (block: name or index; air removes)
+  set      scene.json x y z block       (block: name or index, a part turned as chair@e; air removes)
   fill     scene.json x0 y0 z0 x1 y1 z1 block
   light    scene.json add x y z [#color intensity radius] | list | clear
   entity   scene.json add name sprite x y [z] | list | rm name
@@ -33,6 +33,11 @@ const usage = `isocli — isometric voxel engine CLI
   bench    scene.json
   assets   -o dir                    write the built-in sprites as files
   ui       scene.json -o out.png [-w 1280 -h 800]   screenshot of the editor, headless
+  parts    [scene.json] -o out.png [-only name]    every part and prefab on one sheet
+  part     show [scene.json] name                 a part as text (layers of characters)
+  part     add scene.json part.txt                add or change a part from text; copies follow
+  place    scene.json prefab x y z [s|e|n|w]      place a prefab, its front facing that way
+  prefabs  [scene.json]                           list prefabs with their sizes
 `
 
 func main() {
@@ -69,6 +74,14 @@ func main() {
 		err = cmdAssets(args)
 	case "ui":
 		err = cmdUI(args)
+	case "parts":
+		err = cmdParts(args)
+	case "part":
+		err = cmdPart(args)
+	case "place":
+		err = cmdPlace(args)
+	case "prefabs":
+		err = cmdPrefabs(args)
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -96,13 +109,15 @@ func parse(fs *flag.FlagSet, args []string) []string {
 func cmdNew(args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
 	out := fs.String("o", "scene.json", "output")
-	preset := fs.String("preset", "demo", "demo|flat|empty")
+	preset := fs.String("preset", "demo", "demo|room|town|city|flat|empty")
 	size := fs.Int("size", 32, "world width and depth")
 	parse(fs, args)
 	var s *engine.Scene
 	switch *preset {
 	case "demo":
 		s = engine.DemoScene(*size)
+	case "room", "town", "city":
+		s = engine.Sample(*preset)
 	case "flat":
 		s = engine.NewScene(*size, *size, 16)
 		s.World.Fill(0, 0, 0, *size-1, *size-1, 0, engine.BGrass)
@@ -184,7 +199,7 @@ func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *e
 	L := s.Lighter(quality(*rf.q))
 	lm := L.Bake()
 	t1 := time.Now()
-	fr := engine.Render(s.World, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol})
+	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol})
 	t2 := time.Now()
 	sprites, errs := s.Sprites()
 	for _, e := range errs {
@@ -467,14 +482,14 @@ func cmdPick(args []string) error {
 		return err
 	}
 	L := s.Lighter(engine.QualityDraft)
-	fr := engine.Render(s.World, L.Bake(), s.Env, s.Camera, engine.RenderOpts{W: *w, H: *h, SSAA: 1})
+	fr := engine.Render(L.W, L.Bake(), s.Env, s.Camera, engine.RenderOpts{W: *w, H: *h, SSAA: 1})
 	f, ok := fr.Pick(c[0], c[1])
 	if !ok {
 		p := fr.View.OnPlane(float64(c[0]), float64(c[1]), 0)
 		fmt.Printf("empty; ground plane z=0 at %.2f,%.2f\n", p.X, p.Y)
 		return nil
 	}
-	fmt.Printf("block %d,%d,%d (%s) face %d\n", f.X, f.Y, f.Z, s.World.Palette[s.World.Get(int(f.X), int(f.Y), int(f.Z))].Name, f.F)
+	fmt.Printf("block %d,%d,%d (%s) face %d\n", f.X, f.Y, f.Z, L.W.Palette[L.W.Get(int(f.X), int(f.Y), int(f.Z))].Name, f.F)
 	return nil
 }
 
@@ -490,7 +505,7 @@ func cmdBench(args []string) error {
 		fmt.Printf("bake %-5s %v  (%d faces)\n", q, time.Since(t).Round(time.Millisecond), len(lm.Faces))
 		for _, ss := range []int{1, 2} {
 			t = time.Now()
-			fr := engine.Render(s.World, lm, s.Env, s.Camera, engine.RenderOpts{W: 1280, H: 800, SSAA: ss, Outline: 0.35})
+			fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: 1280, H: 800, SSAA: ss, Outline: 0.35})
 			rt := time.Since(t)
 			sprites, _ := s.Sprites()
 			img := image.NewRGBA(fr.Img.Bounds())

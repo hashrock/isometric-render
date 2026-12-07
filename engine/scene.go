@@ -10,27 +10,31 @@ import (
 
 // Scene is everything a file holds: blocks, lights, sprites and the view.
 type Scene struct {
-	World    *World
-	Lights   []PointLight
-	Env      Env
-	Camera   Camera
-	Defs     []SpriteDef
-	Entities []Entity
-	Dir      string // where relative asset paths start
+	World     *World
+	Lights    []PointLight
+	Env       Env
+	Camera    Camera
+	Defs      []SpriteDef
+	Entities  []Entity
+	Prefabs   []*Prefab
+	Instances []Instance
+	Dir       string // where relative asset paths start
 
 	sprites map[string]*Sprite
 }
 
 type sceneFile struct {
-	Version  int          `json:"version"`
-	Size     [3]int       `json:"size"`
-	Palette  []BlockType  `json:"palette"`
-	Voxels   string       `json:"voxels"` // run-length (count, value) pairs, base64
-	Lights   []PointLight `json:"lights"`
-	Env      Env          `json:"env"`
-	Camera   Camera       `json:"camera"`
-	Sprites  []SpriteDef  `json:"sprites"`
-	Entities []Entity     `json:"entities"`
+	Version   int          `json:"version"`
+	Size      [3]int       `json:"size"`
+	Palette   []BlockType  `json:"palette"`
+	Voxels    string       `json:"voxels"` // run-length (count, value) pairs, base64
+	Lights    []PointLight `json:"lights"`
+	Env       Env          `json:"env"`
+	Camera    Camera       `json:"camera"`
+	Sprites   []SpriteDef  `json:"sprites"`
+	Entities  []Entity     `json:"entities"`
+	Prefabs   []*Prefab    `json:"prefabs,omitempty"`
+	Instances []Instance   `json:"instances,omitempty"`
 }
 
 // NewScene makes an empty scene of the given size with a floor-less world.
@@ -73,7 +77,8 @@ func decodeRLE(s string, n int) ([]uint8, error) {
 func (s *Scene) Marshal() ([]byte, error) {
 	w := s.World
 	f := sceneFile{Version: 1, Size: [3]int{w.W, w.D, w.H}, Palette: w.Palette, Voxels: encodeRLE(w.Vox),
-		Lights: s.Lights, Env: s.Env, Camera: s.Camera, Sprites: s.Defs, Entities: s.Entities}
+		Lights: s.Lights, Env: s.Env, Camera: s.Camera, Sprites: s.Defs, Entities: s.Entities,
+		Prefabs: s.Prefabs, Instances: s.Instances}
 	return json.MarshalIndent(f, "", "  ")
 }
 
@@ -107,7 +112,8 @@ func Load(path string) (*Scene, error) {
 	}
 	PrepPalette(pal)
 	s := &Scene{World: &World{W: f.Size[0], D: f.Size[1], H: f.Size[2], Vox: vox, Palette: pal},
-		Lights: f.Lights, Env: f.Env, Camera: f.Camera, Defs: f.Sprites, Entities: f.Entities}
+		Lights: f.Lights, Env: f.Env, Camera: f.Camera, Defs: f.Sprites, Entities: f.Entities,
+		Prefabs: f.Prefabs, Instances: f.Instances}
 	s.Dir, _ = filepath.Abs(filepath.Dir(path))
 	return s, nil
 }
@@ -137,4 +143,8 @@ func (s *Scene) Sprites() (map[string]*Sprite, []error) {
 func (s *Scene) ReloadSprites() { s.sprites = nil }
 
 // Lighter prepares the scene's lighting at quality q.
-func (s *Scene) Lighter(q Quality) *Lighter { return NewLighter(s.World, s.Env, s.Lights, q) }
+// The lighter's world is the built one (instances stamped).
+func (s *Scene) Lighter(q Quality) *Lighter {
+	w, _ := s.Build()
+	return NewLighter(w, s.Env, s.Lights, q)
+}

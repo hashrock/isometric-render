@@ -47,6 +47,18 @@ type Editor struct {
 	// (tests run the shader interpreted).
 	ForceGPU bool
 
+	// components
+	built      *engine.World // the scene's blocks with the instances stamped
+	owner      []int32       // per cell of built: the instance that placed it, or -1
+	in         insideState
+	insideName *ui.Signal[string] // what is being edited inside, "" for the scene
+	rot        *ui.Signal[int]    // quarter turns of what is placed
+	stamp      *ui.Signal[string] // the prefab the pen places, "" for blocks
+	palTab     *ui.Signal[int]
+	paletteVer *ui.Signal[int] // bumped when parts or prefabs are added
+	icons      icons
+	iconVer    int
+
 	gpu       gpu.Renderer
 	gpuOn     *ui.Signal[bool]
 	usingGPU  bool
@@ -170,9 +182,12 @@ type dragState struct {
 }
 
 type snapshot struct {
-	vox      []uint8
-	lights   []engine.PointLight
-	entities []engine.Entity
+	palette   []engine.BlockType
+	prefabs   []*engine.Prefab
+	instances []engine.Instance
+	vox       []uint8
+	lights    []engine.PointLight
+	entities  []engine.Entity
 }
 
 // New makes an editor of scene s, saved at path ("" for a new file).
@@ -199,6 +214,11 @@ func New(s *engine.Scene, path string) *Editor {
 	e.dirtyName = ui.NewSignal(false)
 	e.outline = ui.NewSignal(0.35)
 	e.gpuOn = ui.NewSignal(true)
+	e.insideName = ui.NewSignal("")
+	e.rot = ui.NewSignal(0)
+	e.stamp = ui.NewSignal("")
+	e.palTab = ui.NewSignal(0)
+	e.paletteVer = ui.NewSignal(0)
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}
@@ -222,6 +242,7 @@ func (e *Editor) Title() string {
 
 // changed notes that blocks, lights or the environment changed.
 func (e *Editor) changed() {
+	e.rebuild()
 	e.mu.Lock()
 	e.gen++
 	e.mu.Unlock()
@@ -244,7 +265,7 @@ func (e *Editor) kickBake(high bool) {
 	e.mu.Lock()
 	gen := e.gen
 	e.mu.Unlock()
-	w := e.Scene.World.Clone()
+	w := e.built.Clone()
 	env := e.Scene.Env
 	lights := append([]engine.PointLight(nil), e.Scene.Lights...)
 	go func() {
@@ -258,7 +279,7 @@ func (e *Editor) bakeNow(high bool) {
 	e.mu.Lock()
 	gen := e.gen
 	e.mu.Unlock()
-	e.bake(gen, e.Scene.World.Clone(), e.Scene.Env, append([]engine.PointLight(nil), e.Scene.Lights...), high)
+	e.bake(gen, e.built.Clone(), e.Scene.Env, append([]engine.PointLight(nil), e.Scene.Lights...), high)
 }
 
 func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.PointLight, high bool) {
@@ -361,12 +382,32 @@ func (e *Editor) cameraMoving() bool {
 
 func (e *Editor) snapshot() snapshot {
 	s := e.Scene
-	return snapshot{vox: append([]uint8(nil), s.World.Vox...), lights: append([]engine.PointLight(nil), s.Lights...), entities: append([]engine.Entity(nil), s.Entities...)}
+	sn := snapshot{vox: append([]uint8(nil), s.World.Vox...), lights: append([]engine.PointLight(nil), s.Lights...), entities: append([]engine.Entity(nil), s.Entities...),
+		palette: clonePalette(s.World.Palette), instances: append([]engine.Instance(nil), s.Instances...)}
+	for _, p := range s.Prefabs {
+		q := *p
+		q.Vox = append([]uint8(nil), p.Vox...)
+		q.Children = append([]engine.Instance(nil), p.Children...)
+		sn.prefabs = append(sn.prefabs, &q)
+	}
+	return sn
 }
 
 func (e *Editor) restore(sn snapshot) {
 	s := e.Scene
 	copy(s.World.Vox, sn.vox)
+	grew := len(sn.palette) != len(s.World.Palette) || len(sn.prefabs) != len(s.Prefabs)
+	s.World.Palette = sn.palette
+	s.Prefabs = sn.prefabs
+	s.Instances = sn.instances
+	if e.in.kind == insidePart && int(e.in.part) >= len(s.World.Palette) || e.in.kind == insidePrefab && e.in.inst >= len(s.Instances) {
+		e.in = insideState{}
+		e.insideName.Set("")
+	}
+	if grew {
+		e.paletteVer.Set(e.paletteVer.Peek() + 1)
+	}
+	e.iconsChanged()
 	s.Lights = append([]engine.PointLight(nil), sn.lights...)
 	s.Entities = append([]engine.Entity(nil), sn.entities...)
 	e.changed()
@@ -404,20 +445,6 @@ func (e *Editor) Redo() {
 }
 
 func (e *Editor) currentBlock() uint8 { return e.hotbar.Peek()[e.slot.Peek()] }
-
-func (e *Editor) setCell(c [3]int, b uint8) bool {
-	w := e.Scene.World
-	if !w.In(c[0], c[1], c[2]) || w.Get(c[0], c[1], c[2]) == b {
-		return false
-	}
-	w.Set(c[0], c[1], c[2], b)
-	return true
-}
-
-func (e *Editor) fillBox(a, b [3]int, blk uint8) {
-	e.Scene.World.Fill(a[0], a[1], a[2], b[0], b[1], b[2], blk)
-	e.changed()
-}
 
 func (e *Editor) addLight(p engine.Vec3) {
 	e.checkpoint()

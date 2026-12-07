@@ -126,8 +126,20 @@ func (e *Editor) editUpdate(in *game.Input) {
 		e.layer.Set(max(e.layer.Peek()-1, 0))
 		e.planeMode.Set(true)
 	}
+	if in.Pressed(ui.KeyR) {
+		e.rot.Set((e.rot.Peek() + 1) % 4)
+	}
+	if in.Pressed(ui.KeyEnter) {
+		e.Enter()
+	}
 	if in.Pressed(ui.KeyEscape) {
-		e.drag = dragState{}
+		if e.drag.active {
+			e.drag = dragState{}
+		} else if e.in.kind != insideNone {
+			e.Leave()
+		} else if e.stamp.Peek() != "" {
+			e.stamp.Set("")
+		}
 	}
 	e.pointer(in)
 }
@@ -137,8 +149,13 @@ func (e *Editor) editUpdate(in *game.Input) {
 func (e *Editor) computeHover(sx, sy float64) hoverInfo {
 	h := hoverInfo{sx: sx, sy: sy, inHotbar: e.hotbarAt(sx/float64(e.scale), sy/float64(e.scale))}
 	v := e.view()
-	w := e.Scene.World
-	if e.planeMode.Peek() {
+	w := e.built
+	u := e.unit()
+	fu := float64(u)
+	inWorld := func(c [3]int) bool {
+		return w.In(floorDiv(c[0], u), floorDiv(c[1], u), floorDiv(c[2], u))
+	}
+	if e.planeMode.Peek() && u == 1 {
 		z := e.layer.Peek()
 		p := v.OnPlane(sx, sy, float64(z))
 		c := [3]int{int(math.Floor(p.X)), int(math.Floor(p.Y)), z}
@@ -146,24 +163,31 @@ func (e *Editor) computeHover(sx, sy float64) hoverInfo {
 		h.inWorld = w.In(c[0], c[1], c[2])
 		return h
 	}
-	{
-		if f, ok := v.Pick(w, sx, sy); ok {
-			st := engine.FaceStep[f.F]
-			h.ok, h.hasFace, h.face = true, true, f
-			h.target = [3]int{int(f.X), int(f.Y), int(f.Z)}
-			h.place = [3]int{h.target[0] + st[0], h.target[1] + st[1], h.target[2] + st[2]}
-			h.inWorld = w.In(h.place[0], h.place[1], h.place[2])
-			h.point = engine.V(float64(h.place[0])+0.5, float64(h.place[1])+0.5, float64(h.place[2]))
-			if f.F == engine.FacePZ {
-				h.point.Z = float64(f.Z) + 1
-			}
-			return h
+	// look along the line of sight, into parts
+	p, d := v.Ray(sx, sy)
+	far := float64(w.W + w.D + w.H)
+	o := p.Add(d.Mul(2 * far))
+	if hit := w.Trace(o, d.Mul(-1), 4*far, [3]int{-1, -1, -1}); hit.Hit && hit.Face >= 0 {
+		f := hit.Ref()
+		hp := o.Sub(d.Mul(hit.T))
+		n := engine.FaceNormal[f.F]
+		cellOf := func(q engine.Vec3) [3]int {
+			return [3]int{int(math.Floor(q.X * fu)), int(math.Floor(q.Y * fu)), int(math.Floor(q.Z * fu))}
 		}
+		h.ok, h.hasFace, h.face = true, true, f
+		h.target = cellOf(hp.Sub(n.Mul(0.01 / fu)))
+		h.place = cellOf(hp.Add(n.Mul(0.01 / fu)))
+		h.inWorld = inWorld(h.place)
+		h.point = engine.V((float64(h.place[0])+0.5)/fu, (float64(h.place[1])+0.5)/fu, float64(h.place[2])/fu)
+		if f.F == engine.FacePZ {
+			h.point.Z = hp.Z
+		}
+		return h
 	}
-	p := v.OnPlane(sx, sy, 0)
-	c := [3]int{int(math.Floor(p.X)), int(math.Floor(p.Y)), 0}
-	h.ok, h.place, h.target, h.point = true, c, c, engine.V(float64(c[0])+0.5, float64(c[1])+0.5, 0)
-	h.inWorld = w.In(c[0], c[1], 0)
+	q := v.OnPlane(sx, sy, 0)
+	c := [3]int{int(math.Floor(q.X * fu)), int(math.Floor(q.Y * fu)), 0}
+	h.ok, h.place, h.target, h.point = true, c, c, engine.V((float64(c[0])+0.5)/fu, (float64(c[1])+0.5)/fu, 0)
+	h.inWorld = inWorld(c)
 	return h
 }
 
@@ -200,11 +224,12 @@ func (e *Editor) lockPlane(removing bool) {
 func (e *Editor) dragCell(sx, sy float64) ([3]int, bool) {
 	d := &e.drag
 	v := e.view()
-	p, ok := v.OnAxisPlane(sx, sy, d.axis, d.value)
+	fu := float64(e.unit())
+	p, ok := v.OnAxisPlane(sx, sy, d.axis, d.value/fu)
 	if !ok {
 		return [3]int{}, false
 	}
-	c := [3]int{int(math.Floor(p.X)), int(math.Floor(p.Y)), int(math.Floor(p.Z))}
+	c := [3]int{int(math.Floor(p.X * fu)), int(math.Floor(p.Y * fu)), int(math.Floor(p.Z * fu))}
 	c[d.axis] = d.start[d.axis]
 	return c, true
 }
@@ -275,14 +300,9 @@ func (e *Editor) begin(button int, space bool, px, py float32) {
 	remove := button == 1 || tool == ToolErase
 	switch tool {
 	case ToolPick:
-		if h.hasFace {
-			b := e.Scene.World.Get(h.target[0], h.target[1], h.target[2])
-			hb := e.hotbar.Peek()
-			hb[e.slot.Peek()] = b
-			e.hotbar.Set(hb)
-			e.tool.Set(ToolPen)
-		}
-		d.active = false
+		// a click takes what is there; a drag boxes cells into a prefab
+		e.lockPlane(true)
+		d.end = d.start
 	case ToolLight:
 		if remove {
 			if !e.removeLightNear(h.point.Add(engine.V(0, 0, 0.8)), 2) {
@@ -300,6 +320,11 @@ func (e *Editor) begin(button int, space bool, px, py float32) {
 		}
 		d.active = false
 	case ToolPen, ToolErase:
+		if tool == ToolPen && !remove && e.stamp.Peek() != "" && e.in.kind == insideNone {
+			e.placeInstance(h.place)
+			d.active = false
+			return
+		}
 		e.checkpoint()
 		e.lockPlane(remove)
 		e.paintAt(d.start)
@@ -315,7 +340,7 @@ func (e *Editor) paintAt(c [3]int) {
 		return
 	}
 	d.last = c
-	b := e.currentBlock()
+	b := e.placing()
 	if d.removing {
 		b = 0
 	}
@@ -333,7 +358,7 @@ func (e *Editor) dragMove(sx, sy float64) {
 	switch e.tool.Peek() {
 	case ToolPen, ToolErase:
 		e.paintAt(c)
-	case ToolRect:
+	case ToolRect, ToolPick:
 		d.end = c
 	}
 }
@@ -342,11 +367,18 @@ func (e *Editor) end() {
 	d := &e.drag
 	if d.active && !d.panning && e.tool.Peek() == ToolRect {
 		e.checkpoint()
-		b := e.currentBlock()
+		b := e.placing()
 		if d.removing {
 			b = 0
 		}
 		e.fillBox(d.start, d.end, b)
+	}
+	if d.active && !d.panning && e.tool.Peek() == ToolPick {
+		if d.start == d.end || e.in.kind != insideNone {
+			e.pickAt(e.hover)
+		} else {
+			e.makePrefab(d.start, d.end)
+		}
 	}
 	*d = dragState{}
 }
@@ -386,7 +418,7 @@ func (e *Editor) togglePlay() {
 
 // solidAround reports whether a body of radius r with feet at p overlaps blocks.
 func (e *Editor) solidAround(p engine.Vec3, r float64) bool {
-	w := e.Scene.World
+	w := e.built
 	for _, o := range [4][2]float64{{-r, -r}, {r, -r}, {-r, r}, {r, r}} {
 		x, y := int(math.Floor(p.X+o[0])), int(math.Floor(p.Y+o[1]))
 		if x < 0 || y < 0 || x >= w.W || y >= w.D {
@@ -402,7 +434,7 @@ func (e *Editor) solidAround(p engine.Vec3, r float64) bool {
 }
 
 func (e *Editor) groundUnder(p engine.Vec3, r float64) float64 {
-	w := e.Scene.World
+	w := e.built
 	g := -100.0
 	for _, o := range [4][2]float64{{-r, -r}, {r, -r}, {-r, r}, {r, r}} {
 		x, y := int(math.Floor(p.X+o[0])), int(math.Floor(p.Y+o[1]))
@@ -563,8 +595,14 @@ func (e *Editor) toDIP(v *engine.View, p engine.Vec3) (float32, float32) {
 }
 
 func (e *Editor) wireBox(p *ui.Painter, v *engine.View, a, b [3]int, c s.Color, width float32) {
-	lo := engine.V(float64(min(a[0], b[0])), float64(min(a[1], b[1])), float64(min(a[2], b[2])))
-	hi := engine.V(float64(max(a[0], b[0])+1), float64(max(a[1], b[1])+1), float64(max(a[2], b[2])+1))
+	k := 1 / float64(e.unit())
+	lo := engine.V(float64(min(a[0], b[0])), float64(min(a[1], b[1])), float64(min(a[2], b[2]))).Mul(k)
+	hi := engine.V(float64(max(a[0], b[0])+1), float64(max(a[1], b[1])+1), float64(max(a[2], b[2])+1)).Mul(k)
+	e.wireBoxV(p, v, lo, hi, c, width)
+}
+
+// wireBoxV draws the edges of the box between world points lo and hi.
+func (e *Editor) wireBoxV(p *ui.Painter, v *engine.View, lo, hi engine.Vec3, c s.Color, width float32) {
 	var pts [8][2]float32
 	for i := range 8 {
 		q := engine.V(pick(i&1, lo.X, hi.X), pick(i&2, lo.Y, hi.Y), pick(i&4, lo.Z, hi.Z))
@@ -585,7 +623,7 @@ func pick(bit int, a, b float64) float64 {
 func (e *Editor) faceOutline(p *ui.Painter, v *engine.View, f engine.FaceRef, fill, line s.Color) {
 	var path ui.Path
 	for i, uv := range [4][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}} {
-		x, y := e.toDIP(v, engine.FacePoint(int(f.X), int(f.Y), int(f.Z), int(f.F), uv[0], uv[1]))
+		x, y := e.toDIP(v, f.Point(uv[0], uv[1]))
 		if i == 0 {
 			path.MoveTo(x, y)
 		} else {
@@ -639,10 +677,29 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 			p.StrokePath(&c, 1.5, s.RGB(255, 230, 120))
 		}
 	}
+	// what is being edited inside
+	switch e.in.kind {
+	case insidePart:
+		c := e.in.cell
+		lo := engine.V(float64(c[0]), float64(c[1]), float64(c[2]))
+		e.wireBoxV(p, &v, lo, lo.Add(engine.V(1, 1, 1)), s.RGB(255, 200, 90), 2)
+	case insidePrefab:
+		in := e.Scene.Instances[e.in.inst]
+		if pf := e.Scene.Prefab(in.Prefab); pf != nil {
+			fp := pf.Footprint(in.Rot)
+			lo := engine.V(float64(in.At[0]), float64(in.At[1]), float64(in.At[2]))
+			e.wireBoxV(p, &v, lo, lo.Add(engine.V(float64(fp[0]), float64(fp[1]), float64(fp[2]))), s.RGB(255, 200, 90), 2)
+		}
+	}
 	d := e.drag
-	if d.active && !d.panning && tool == ToolRect {
+	if d.active && !d.panning && (tool == ToolRect || tool == ToolPick && d.start != d.end) {
 		c := s.RGB(120, 200, 255)
-		if d.removing {
+		if tool == ToolPick {
+			if lo, hi, ok := e.prefabBox(d.start, d.end); ok {
+				e.wireBox(p, &v, lo, hi, s.RGB(255, 230, 120), 2)
+			}
+			return
+		} else if d.removing {
 			c = s.RGB(255, 110, 110)
 		}
 		e.wireBox(p, &v, d.start, d.end, c, 2)
@@ -650,6 +707,12 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 	}
 	h := e.hover
 	if !h.ok || h.inHotbar >= 0 {
+		return
+	}
+	if tool == ToolPen && e.stamp.Peek() != "" && e.in.kind == insideNone {
+		if a, b, ok := e.stampBox(h.place); ok {
+			e.wireBox(p, &v, a, b, s.RGB(120, 200, 255), 1.6)
+		}
 		return
 	}
 	switch tool {
@@ -727,12 +790,28 @@ func (e *Editor) drawHUD(p *ui.Painter, r ui.Rect) {
 			p.Fill(box, s.RGBA(255, 255, 255, 0.05), 8)
 		}
 		if bt := e.Scene.World.Block(bar[i]); bt != nil {
-			DrawCube(p, box.X+box.W/2, box.Y+box.H/2+2, 13, bt)
+			if bt.IsPart() {
+				if bmp := e.partIcon(bar[i], e.viewEl); bmp != nil {
+					p.Image(bmp, ui.Rect{X: box.X + 3, Y: box.Y + 3, W: box.W - 6, H: box.H - 6}, ui.Contain)
+				}
+			} else {
+				DrawCube(p, box.X+box.W/2, box.Y+box.H/2+2, 13, bt)
+			}
 		}
 		p.Text(ui.ShapeText(fmt.Sprint(i+1), s.FontSize(10), 0), box.X+4, box.Y+2, muted)
 	}
+	label := ""
 	if bt := e.Scene.World.Block(bar[sel]); bt != nil {
-		l := ui.ShapeText(bt.Name, s.FontSize(12), 0)
+		label = bt.Name
+	}
+	if st := e.stamp.Peek(); st != "" {
+		label = "prefab " + st
+	}
+	if r := e.rot.Peek(); r != 0 && label != "" {
+		label += "  ↻ " + [4]string{"", "west", "north", "east"}[r]
+	}
+	if label != "" {
+		l := ui.ShapeText(label, s.FontSize(12), 0)
 		lx, ly := hb.X+(hb.W-l.Width)/2, hb.Y-l.Height-10
 		p.Fill(ui.Rect{X: lx - 10, Y: ly - 4, W: l.Width + 20, H: l.Height + 8}, panel, (l.Height+8)/2)
 		p.Text(l, lx, ly, white)

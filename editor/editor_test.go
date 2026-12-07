@@ -255,6 +255,7 @@ func TestPlayWalksAndCollides(t *testing.T) {
 	r.shot("play")
 	// a single block is a step: lower the wall and walk over it
 	s.World.Fill(7, 0, 2, 7, 15, 2, engine.BAir)
+	r.e.changed()
 	r.tt.KeyPress(0, ui.KeyD)
 	r.tt.KeyPress(0, ui.KeyS)
 	r.steps(90)
@@ -324,4 +325,166 @@ func TestGPUViewport(t *testing.T) {
 	if c.G < 60 || c.G < c.B {
 		t.Fatalf("viewport center %v is not the lit floor", c)
 	}
+}
+
+// hover moves the pointer over world point p and lets a frame pass.
+func (r *rig) hover(p engine.Vec3) {
+	r.tt.MoveTo(r.at(p))
+	r.steps(2)
+}
+
+func (r *rig) drag(a, b engine.Vec3, button int) {
+	pa, pb := r.at(a), r.at(b)
+	r.tt.MoveTo(pa)
+	r.steps(1)
+	r.tt.PressButton(pa, button, 1)
+	r.steps(1)
+	for i := 1; i <= 6; i++ {
+		f := float32(i) / 6
+		r.tt.MoveTo(ui.Point{X: pa.X + (pb.X-pa.X)*f, Y: pa.Y + (pb.Y-pa.Y)*f})
+		r.steps(1)
+	}
+	r.tt.ReleaseButton(pb, button)
+	r.steps(2)
+}
+
+// TestCarvePart turns a block into a part with Enter, carves a sub-voxel
+// out of it, and sees every copy of the part follow.
+func TestCarvePart(t *testing.T) {
+	s := flat()
+	s.World.Set(8, 8, 1, engine.BStone)
+	s.World.Set(4, 8, 1, engine.BStone)
+	r := newRig(t, s)
+	w := r.e.Scene.World
+	r.hover(engine.V(8.5, 8.5, 2))
+	r.key(ui.KeyEnter)
+	id := w.Get(8, 8, 1)
+	bt := w.Block(id)
+	if r.e.in.kind != insidePart || bt == nil || !bt.IsPart() {
+		t.Fatalf("Enter did not open a part: %+v", r.e.in)
+	}
+	// a copy elsewhere
+	w.Set(4, 8, 1, id)
+	r.e.changed()
+	// erase the top middle sub-voxels: the cursor is on the cell's top
+	r.key(ui.KeyX)
+	r.click(engine.V(8.4, 8.4, 2), 0)
+	r.click(engine.V(8.6, 8.6, 2), 0)
+	n := 0
+	for _, m := range bt.Part {
+		if m == 0 {
+			n++
+		}
+	}
+	if n < 2 {
+		t.Fatalf("erasing inside the part removed %d sub-voxels", n)
+	}
+	// placing on a carved floor puts a sub-voxel back, inside the cell
+	r.key(ui.KeyB)
+	r.key(ui.Key4) // planks
+	r.click(engine.V(8.4, 8.4, 1.75), 0)
+	planks := 0
+	for _, m := range bt.Part {
+		if m == engine.BPlanks {
+			planks++
+		}
+	}
+	if planks != 1 {
+		t.Fatalf("placing inside the part set %d planks", planks)
+	}
+	if w.Get(4, 8, 1) != id {
+		t.Fatal("the copy lost its part")
+	}
+	r.shot("carve-part")
+	r.key(ui.KeyEscape)
+	if r.e.in.kind != insideNone {
+		t.Fatal("Esc did not leave the part")
+	}
+	// undo goes back step by step to the plain stone
+	for range 6 {
+		r.tt.Key(ui.Cmd, ui.KeyZ)
+		r.steps(1)
+	}
+	if w.Get(8, 8, 1) != engine.BStone {
+		t.Fatalf("undo did not bring the stone back: %d", w.Get(8, 8, 1))
+	}
+}
+
+// TestPrefabs places library prefabs, turns one, edits one copy inside
+// and sees the others change, and boxes blocks into a new prefab.
+func TestPrefabs(t *testing.T) {
+	s := flat()
+	s.AddLibraryPrefabs()
+	r := newRig(t, s)
+	sc := r.e.Scene
+	r.e.stamp.Set("streetlamp")
+	r.click(engine.V(4.5, 4.5, 1), 0)
+	r.key(ui.KeyR)
+	r.click(engine.V(10.5, 4.5, 1), 0)
+	if len(sc.Instances) != 2 || sc.Instances[1].Rot != 1 {
+		t.Fatalf("instances %+v", sc.Instances)
+	}
+	if !r.e.built.Solid(4, 4, 4) || !r.e.built.Solid(10, 4, 4) {
+		t.Fatal("the lamps are not in the built world")
+	}
+	// edit one lamp: take off its head; the other loses it too
+	r.e.stamp.Set("")
+	r.hover(engine.V(4.5, 4.5, 2.5))
+	r.key(ui.KeyEnter)
+	if r.e.in.kind != insidePrefab {
+		t.Fatalf("Enter did not open the prefab: %+v", r.e.in)
+	}
+	if !r.e.setCell([3]int{4, 4, 4}, 0) {
+		t.Fatal("could not edit the prefab")
+	}
+	r.e.changed()
+	if r.e.built.Solid(10, 4, 4) {
+		t.Fatal("the other lamp kept its head")
+	}
+	r.key(ui.KeyEscape)
+	// right click on an instance removes it
+	r.click(engine.V(10.5, 4.5, 2.5), 1)
+	if len(sc.Instances) != 1 {
+		t.Fatalf("right click left %d instances", len(sc.Instances))
+	}
+	// box a little wall into a prefab with the pick tool
+	sc.World.Fill(2, 10, 1, 5, 10, 2, engine.BBrick)
+	r.e.changed()
+	r.key(ui.KeyI)
+	r.drag(engine.V(2.5, 10.5, 3), engine.V(5.5, 10.5, 3), 0)
+	pf := sc.Prefab("kit")
+	if pf == nil || sc.World.Solid(3, 10, 1) || !r.e.built.Solid(3, 10, 1) {
+		t.Fatalf("no prefab made: %+v", sc.Prefabs[len(sc.Prefabs)-1].Name)
+	}
+	if r.e.stamp.Peek() != "kit" {
+		t.Fatal("the new prefab is not ready to place")
+	}
+	r.click(engine.V(9.5, 12.5, 1), 0)
+	if !r.e.built.Solid(9, 12, 2) {
+		t.Fatal("placing the new prefab put nothing down")
+	}
+	r.e.palTab.Set(2)
+	r.steps(2)
+	r.shot("prefabs")
+	if _, ok := r.tt.Find("kit"); !ok {
+		t.Fatal("the prefab tab does not list the new prefab")
+	}
+}
+
+// TestTurnedParts places a chair turned with R.
+func TestTurnedParts(t *testing.T) {
+	r := newRig(t, flat())
+	w := r.e.Scene.World
+	chair := w.Named("chair")
+	hb := r.e.hotbar.Peek()
+	hb[0] = chair
+	r.e.hotbar.Set(hb)
+	r.key(ui.KeyR)
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if got := w.Palette[w.Get(8, 8, 1)].Name; got != "chair@w" {
+		t.Fatalf("placed %q", got)
+	}
+	r.e.palTab.Set(1)
+	r.steps(2)
+	r.shot("parts-tab")
 }

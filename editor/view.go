@@ -63,7 +63,19 @@ func (e *Editor) toolbar() {
 			return name
 		}).Style(small)
 		ui.Spacer()
-		ui.Button("New").OnClick(func() { e.LoadScene(engine.DemoScene(32), "") })
+		ui.MenuButton("New", func(m *ui.Menu) {
+			m.Item("Island").Subtitle("the demo").OnClick(func() { e.LoadScene(engine.DemoScene(32), "") })
+			m.Item("Cute room").Subtitle("furniture parts").OnClick(func() { e.LoadScene(engine.Sample("room"), "") })
+			m.Item("Town").Subtitle("houses, shops, a park").OnClick(func() { e.LoadScene(engine.Sample("town"), "") })
+			m.Item("City at night").Subtitle("towers of stacked floors").OnClick(func() { e.LoadScene(engine.Sample("city"), "") })
+			m.Item("Empty field").OnClick(func() {
+				sc := engine.NewScene(32, 32, 16)
+				sc.World.Fill(0, 0, 0, 31, 31, 0, engine.BGrass)
+				sc.AddLibraryPrefabs()
+				sc.Camera.Focus.Z = 1
+				e.LoadScene(sc, "")
+			})
+		}).Label("New")
 		ui.Button("Open…").OnClick(func() { e.open() })
 		ui.Button("Save").OnClick(func() { e.saveOrAsk() })
 		ui.Button("Undo").OnClick(func() { e.Undo() })
@@ -109,47 +121,15 @@ func (e *Editor) leftPanel() {
 			})
 		})
 		ui.Text("[ ]  move the layer").Style(small)
-		ui.Text("BLOCKS → hotbar slot").Style(heading)
-		pal := e.Scene.World.Palette
-		for row := 1; row < len(pal); row += 4 {
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				for i := row; i < min(row+4, len(pal)); i++ {
-					b := uint8(i)
-					ui.Box().Style(s.Width(46), s.Height(46), s.Radius(8),
-						s.Background(func() s.Color {
-							if e.hotbar.Get()[e.slot.Get()] == b {
-								return s.RGBA(91, 140, 255, 0.45)
-							}
-							return s.Hex("#262b37")
-						}), s.Hover(s.Background(s.Hex("#323849")))).
-						Label(pal[i].Name).
-						OnClick(func() {
-							hb := e.hotbar.Peek()
-							hb[e.slot.Peek()] = b
-							e.hotbar.Set(hb)
-							if t := e.tool.Peek(); t != ToolPen && t != ToolRect {
-								e.tool.Set(ToolPen)
-							}
-						}).
-						Draw(func(p *ui.Painter, r ui.Rect) {
-							if bt := e.Scene.World.Block(b); bt != nil {
-								DrawCube(p, r.X+r.W/2, r.Y+r.H/2+1, 12, bt)
-							}
-						})
-				}
-			})
-		}
-		ui.Text(func() string {
-			if bt := e.Scene.World.Block(e.hotbar.Get()[e.slot.Get()]); bt != nil {
-				return fmt.Sprintf("slot %d: %s", e.slot.Get()+1, bt.Name)
-			}
-			return ""
-		}).Style(small)
+		e.palette()
 		ui.Text("CONTROLS").Style(heading)
 		for _, l := range []string{
 			"Left click  place · drag to paint",
 			"Right click  remove · drag to dig",
 			"1–9  hotbar   Q / E  rotate view",
+			"R  turn the part or prefab",
+			"Enter  edit inside a part / prefab",
+			"Pick (I) + drag  make a prefab",
 			"WASD  pan   wheel / + −  zoom",
 			"Space+drag or middle drag  pan",
 			"Tab  play the character",
@@ -325,6 +305,12 @@ func (e *Editor) saveAs() {
 func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.Scene, e.Path = sc, path
 	e.undo, e.redo = nil, nil
+	e.in = insideState{}
+	e.insideName.Set("")
+	e.stamp.Set("")
+	e.rot.Set(0)
+	e.iconsChanged()
+	e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	if sc.Camera.Zoom <= 0 {
 		sc.Camera.Zoom = 20
 	}
@@ -345,4 +331,129 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.spriteGen++
 	e.changed()
 	e.dirtyName.Set(false)
+}
+
+// palette lists blocks, parts and prefabs, in tabs.
+func (e *Editor) palette() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.MarginTop(6)).Children(func() {
+		ui.Text(func() string {
+			if n := e.insideName.Get(); n != "" {
+				return "EDITING “" + n + "”"
+			}
+			return "PALETTE → hotbar slot"
+		}).Style(heading, s.Grow(1))
+		ui.Show(func() bool { return e.insideName.Get() != "" }, func() {
+			ui.Button("Done").Style(s.Height(24)).OnClick(func() { e.Leave() })
+		})
+	})
+	ui.Segmented(e.palTab, "Blocks", "Parts", "Prefabs").Label("Palette").Style(s.Width(s.Fill))
+	ui.DynamicOn(func() [2]int { return [2]int{e.palTab.Get(), e.paletteVer.Get()} }, func(k [2]int) {
+		pal := e.Scene.World.Palette
+		choose := func(b uint8) {
+			hb := e.hotbar.Peek()
+			hb[e.slot.Peek()] = b
+			e.hotbar.Set(hb)
+			e.stamp.Set("")
+			if t := e.tool.Peek(); t != ToolPen && t != ToolRect {
+				e.tool.Set(ToolPen)
+			}
+		}
+		cell := func(b uint8, icon bool) {
+			var el ui.Element
+			el = ui.Box().Style(s.Width(46), s.Height(46), s.Radius(8),
+				s.Background(func() s.Color {
+					if e.stamp.Get() == "" && e.hotbar.Get()[e.slot.Get()] == b {
+						return s.RGBA(91, 140, 255, 0.45)
+					}
+					return s.Hex("#262b37")
+				}), s.Hover(s.Background(s.Hex("#323849")))).
+				Label(pal[b].Name).
+				OnClick(func() { choose(b) }).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					bt := e.Scene.World.Block(b)
+					if bt == nil {
+						return
+					}
+					if icon {
+						if bmp := e.partIcon(b, el); bmp != nil {
+							p.Image(bmp, ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, ui.Contain)
+						}
+						return
+					}
+					DrawCube(p, r.X+r.W/2, r.Y+r.H/2+1, 12, bt)
+				})
+		}
+		grid := func(ids []uint8, icon bool) {
+			for row := 0; row < len(ids); row += 4 {
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					for _, b := range ids[row:min(row+4, len(ids))] {
+						cell(b, icon)
+					}
+				})
+			}
+		}
+		switch k[0] {
+		case 0:
+			var ids []uint8
+			for i := 1; i < len(pal); i++ {
+				if !pal[i].IsPart() {
+					ids = append(ids, uint8(i))
+				}
+			}
+			grid(ids, false)
+		case 1:
+			groups := map[string][]uint8{}
+			var order []string
+			for i := 1; i < len(pal); i++ {
+				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 {
+					continue
+				}
+				tag := pal[i].Tags
+				if tag == "" {
+					tag = "mine"
+				}
+				if _, ok := groups[tag]; !ok {
+					order = append(order, tag)
+				}
+				groups[tag] = append(groups[tag], uint8(i))
+			}
+			for _, tag := range order {
+				ui.Text(strings.ToUpper(tag)).Style(small, s.MarginTop(4))
+				grid(groups[tag], true)
+			}
+			ui.Text("Enter on a placed block makes it a part to carve.").Style(small)
+		case 2:
+			prefabs := e.Scene.Prefabs
+			for row := 0; row < len(prefabs); row += 2 {
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					for _, pf := range prefabs[row:min(row+2, len(prefabs))] {
+						name := pf.Name
+						var el ui.Element
+						ui.Column().Style(s.Width(111), s.Height(104), s.Radius(8), s.Align(s.Center), s.Padding(4),
+							s.Background(func() s.Color {
+								if e.stamp.Get() == name {
+									return s.RGBA(91, 140, 255, 0.45)
+								}
+								return s.Hex("#262b37")
+							}), s.Hover(s.Background(s.Hex("#323849")))).
+							Label(name).
+							OnClick(func() {
+								e.stamp.Set(name)
+								e.tool.Set(ToolPen)
+							}).Children(func() {
+							el = ui.Box().Style(s.Width(100), s.Height(78)).Draw(func(p *ui.Painter, r ui.Rect) {
+								if bmp := e.prefabIcon(name, el); bmp != nil {
+									p.Image(bmp, r, ui.Contain)
+								}
+							})
+							ui.Text(name).Style(s.FontSize(11), s.TextColor(textMain))
+						})
+					}
+				})
+			}
+			if len(prefabs) == 0 {
+				ui.Text("No prefabs yet: with Pick (I), drag a box over blocks to make one.").Style(small)
+			}
+		}
+	})
 }

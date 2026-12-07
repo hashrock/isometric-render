@@ -122,13 +122,17 @@ func (w *World) Count() int {
 // Exposed reports whether face f of a solid block is open to air.
 func (w *World) Exposed(x, y, z, f int) bool {
 	s := FaceStep[f]
-	return !w.Solid(x+s[0], y+s[1], z+s[2])
+	return !w.Opaque(x+s[0], y+s[1], z+s[2])
 }
 
-// Clone returns a deep copy of the voxel data (palette shared).
+// Clone returns a deep copy of the voxels and the palette (parts change while editing).
 func (w *World) Clone() *World {
 	c := *w
 	c.Vox = append([]uint8(nil), w.Vox...)
+	c.Palette = append([]BlockType(nil), w.Palette...)
+	for i := range c.Palette {
+		c.Palette[i].Part = append([]uint8(nil), c.Palette[i].Part...)
+	}
 	return &c
 }
 
@@ -140,77 +144,12 @@ func (w *World) Block(b uint8) *BlockType {
 	return &w.Palette[b]
 }
 
-// Raycast walks the grid from o along unit d up to maxT (Amanatides & Woo)
-// and returns the first solid cell hit. skip, if in bounds, is a cell that
-// never counts as a hit (the light's own block).
+// Raycast walks the grid from o along unit d up to maxT and returns the
+// first solid cell hit (looking inside parts). skip, if in bounds, is a
+// cell that never counts as a hit (the light's own block).
 func (w *World) Raycast(o, d Vec3, maxT float64, skip [3]int) (hit bool, t float64, cell [3]int, face int) {
-	// clip to the grid box
-	t0, t1 := 0.0, maxT
-	entry := -1
-	for a := range 3 {
-		var oa, da, hi float64
-		switch a {
-		case 0:
-			oa, da, hi = o.X, d.X, float64(w.W)
-		case 1:
-			oa, da, hi = o.Y, d.Y, float64(w.D)
-		default:
-			oa, da, hi = o.Z, d.Z, float64(w.H)
-		}
-		if da == 0 {
-			if oa < 0 || oa > hi {
-				return false, 0, cell, 0
-			}
-			continue
-		}
-		ta, tb := (0-oa)/da, (hi-oa)/da
-		if ta > tb {
-			ta, tb = tb, ta
-		}
-		if ta > t0 {
-			t0, entry = ta, a
-		}
-		t1 = min(t1, tb)
-		if t0 > t1 {
-			return false, 0, cell, 0
-		}
-	}
-	p := o.Add(d.Mul(t0 + 1e-7))
-	x, y, z := int(floor(p.X)), int(floor(p.Y)), int(floor(p.Z))
-	x, y, z = min(max(x, 0), w.W-1), min(max(y, 0), w.D-1), min(max(z, 0), w.H-1)
-	stepX, stepY, stepZ := sign(d.X), sign(d.Y), sign(d.Z)
-	tMaxX, tDX := boundary(p.X, d.X, x), invAbs(d.X)
-	tMaxY, tDY := boundary(p.Y, d.Y, y), invAbs(d.Y)
-	tMaxZ, tDZ := boundary(p.Z, d.Z, z), invAbs(d.Z)
-	tc := t0
-	face = -1
-	if entry >= 0 {
-		face = faceFrom(entry, [3]int{stepX, stepY, stepZ}[entry])
-	}
-	for {
-		if v := w.Vox[(z*w.D+y)*w.W+x]; v != 0 && !(x == skip[0] && y == skip[1] && z == skip[2]) {
-			return true, tc, [3]int{x, y, z}, face
-		}
-		if tMaxX < tMaxY && tMaxX < tMaxZ {
-			x += stepX
-			tc = t0 + tMaxX
-			tMaxX += tDX
-			face = faceFrom(0, stepX)
-		} else if tMaxY < tMaxZ {
-			y += stepY
-			tc = t0 + tMaxY
-			tMaxY += tDY
-			face = faceFrom(1, stepY)
-		} else {
-			z += stepZ
-			tc = t0 + tMaxZ
-			tMaxZ += tDZ
-			face = faceFrom(2, stepZ)
-		}
-		if tc > t1 || x < 0 || y < 0 || z < 0 || x >= w.W || y >= w.D || z >= w.H {
-			return false, 0, cell, 0
-		}
-	}
+	h := w.Trace(o, d, maxT, skip)
+	return h.Hit, h.T, h.Cell, h.Face
 }
 
 // faceFrom is the face of the entered cell that the ray came through.

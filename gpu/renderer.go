@@ -24,7 +24,7 @@ var voxelShader = shader.MustCompile(source)
 const (
 	maxSprites = 32
 	maxGlows   = 24
-	maxBlocks  = 64
+	maxBlocks  = 256
 	atlasW     = 1024
 )
 
@@ -36,7 +36,6 @@ type Renderer struct {
 	cols, lmCols, lmN int
 	size              [3]int
 	frames            map[*engine.SpriteFrame][4]float32
-	blocks            []float32
 	world             *engine.World
 	sources           []engine.LightSource
 	values            map[string]any
@@ -66,6 +65,9 @@ func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engi
 					continue
 				}
 				mask, base := 0, int32(-1)
+				if c := (z*w.D+y)*w.W + x; lm.Sub != nil && lm.Sub[c] >= 0 {
+					base = lm.Sub[c]
+				}
 				for f := range 6 {
 					if i := lm.Index[((z*w.D+y)*w.W+x)*6+f]; i >= 0 {
 						mask |= 1 << f
@@ -112,10 +114,6 @@ func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engi
 // buildAtlas packs block textures (rows of 24×8) and sprite frames.
 func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite) {
 	nb := min(len(w.Palette), maxBlocks)
-	r.blocks = make([]float32, maxBlocks*4)
-	for i := 1; i < nb; i++ {
-		r.blocks[i*4], r.blocks[i*4+1] = float32(w.Palette[i].Emit), float32(w.Palette[i].Gloss)
-	}
 	// shelf-pack the frames below the block rows
 	type item struct {
 		f *engine.SpriteFrame
@@ -152,6 +150,24 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 					img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = cr, cg, cb, 255
 				}
 			}
+		}
+	}
+	// entry info and part sub-voxels beside the textures
+	for b := 1; b < nb; b++ {
+		bt := &w.Palette[b]
+		o := img.PixOffset(24, b*8)
+		img.Pix[o] = uint8(min(math.Round(bt.Emit/8*255), 255))
+		img.Pix[o+1] = uint8(math.Round(bt.Gloss * 255))
+		img.Pix[o+3] = 255
+		if !bt.IsPart() {
+			continue
+		}
+		img.Pix[o+2] = 255
+		for s := range bt.Part {
+			mask, prefix := bt.PartMask(s)
+			o := img.PixOffset(32+s*2, b*8)
+			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = bt.Part[s], mask, uint8(prefix), 255
+			img.Pix[o+4], img.Pix[o+7] = uint8(prefix>>8), 255
 		}
 	}
 	for f, p := range place {
@@ -211,7 +227,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"EzY": float32(v.Ez[1] * k), "Center": []float32{box.W / 2, box.H / 2}, "Inv": inv,
 		"Focus": vec(f.Cam.Focus), "Dir": vec(v.D),
 		"Size": []float32{float32(w.W), float32(w.D), float32(w.H)},
-		"Cols": float32(r.cols), "LmN": float32(r.lmN), "LmCols": float32(r.lmCols), "Blocks": r.blocks,
+		"Cols": float32(r.cols), "LmN": float32(r.lmN), "LmCols": float32(r.lmCols),
 		"BgTop": lin(env.BgTop), "BgBot": lin(env.BgBottom), "Exposure": float32(env.Exposure),
 		"Fog": float32(env.Fog), "DepthMin": float32(dmin), "DepthMax": float32(dmax), "Outline": float32(f.Outline),
 		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
