@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hashrock/isometric-render/engine"
+	"github.com/hashrock/isometric-render/gpu"
 )
 
 const dt = 1.0 / game.Rate
@@ -145,8 +146,8 @@ func (e *Editor) computeHover(sx, sy float64) hoverInfo {
 		h.inWorld = w.In(c[0], c[1], c[2])
 		return h
 	}
-	if fx, fy, ok := e.toFrame(sx, sy); ok {
-		if f, ok := e.frame.frame.Pick(int(fx), int(fy)); ok && w.Solid(int(f.X), int(f.Y), int(f.Z)) {
+	{
+		if f, ok := v.Pick(w, sx, sy); ok {
 			st := engine.FaceStep[f.F]
 			h.ok, h.hasFace, h.face = true, true, f
 			h.target = [3]int{int(f.X), int(f.Y), int(f.Z)}
@@ -487,9 +488,29 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 	e.viewRect = r
 	pw, ph := max(int(r.W*e.scale), 1), max(int(r.H*e.scale), 1)
 	e.viewPx = [2]int{pw, ph}
-	e.tick(pw, ph)
+	useGPU := e.gpuOn.Peek() && (p.Accelerated() || e.ForceGPU)
+	e.usingGPU = useGPU
+	e.tick(pw, ph, !useGPU)
 	e.updateStatus()
 	p.Fill(r, s.Hex(e.Scene.Env.BgBottom), 0)
+	if useGPU {
+		e.mu.Lock()
+		b := e.baked
+		e.mu.Unlock()
+		if b == nil {
+			p.Text(ui.ShapeText("Baking light…", s.FontSize(14), 0), r.X+20, r.Y+20, s.RGB(80, 80, 90))
+			return
+		}
+		sp, _ := e.Scene.Sprites()
+		e.gpu.Upload(gpuKey{b, e.spriteGen}, b.world, b.lm, b.lighter, sp)
+		p.Clip(r, 0, func() {
+			e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
+				Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek()})
+			e.drawOverlay(p, r)
+		})
+		e.drawHUD(p, r)
+		return
+	}
 	f := e.frame
 	if f == nil {
 		p.Text(ui.ShapeText("Baking light…", s.FontSize(14), 0), r.X+20, r.Y+20, s.RGB(80, 80, 90))
@@ -770,7 +791,11 @@ func (e *Editor) updateStatus() {
 		q = "high"
 	}
 	e.mu.Unlock()
-	st += fmt.Sprintf("%d blocks  ·  %d lights  ·  %d sprites  ·  bake %dms (%s)  ·  render %dms", e.Scene.World.Count(), len(e.Scene.Lights), len(e.Scene.Entities), e.bakeMs.Load(), q, e.renderMs.Load())
+	render := fmt.Sprintf("CPU render %dms", e.renderMs.Load())
+	if e.usingGPU {
+		render = "GPU render"
+	}
+	st += fmt.Sprintf("%d blocks  ·  %d lights  ·  %d sprites  ·  bake %dms (%s)  ·  %s", e.Scene.World.Count(), len(e.Scene.Lights), len(e.Scene.Entities), e.bakeMs.Load(), q, render)
 	if st != e.lastStat {
 		e.lastStat = st
 		if e.ctx != nil && !e.Sync {

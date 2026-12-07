@@ -299,3 +299,29 @@ func TestAsyncPipeline(t *testing.T) {
 		t.Fatal("no high quality refinement")
 	}
 }
+
+// TestGPUViewport draws the viewport with the shader (interpreted, as MyGo
+// does without a GPU) and places a block through it.
+func TestGPUViewport(t *testing.T) {
+	e := New(flat(), "")
+	e.Sync, e.ForceGPU = true, true
+	tt := ui.NewTester(e.View, 900, 560)
+	r := &rig{t, e, tt}
+	r.steps(2)
+	if !e.usingGPU {
+		t.Fatal("the viewport did not draw with the shader")
+	}
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if !e.Scene.World.Solid(8, 8, 1) {
+		t.Fatal("placing through the GPU viewport missed")
+	}
+	r.steps(1)
+	r.shot("gpu-viewport")
+	img := tt.Image()
+	// the viewport is not blank: the floor's green shows in its middle
+	vr, _ := tt.Find("Viewport")
+	c := img.RGBAAt(int(vr.X+vr.W/2), int(vr.Y+vr.H/2))
+	if c.G < 60 || c.G < c.B {
+		t.Fatalf("viewport center %v is not the lit floor", c)
+	}
+}

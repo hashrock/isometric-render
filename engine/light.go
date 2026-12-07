@@ -374,3 +374,20 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 	}
 	wg.Wait()
 }
+
+// LightSource is a light as the renderers' glow sees it.
+type LightSource struct {
+	Pos    Vec3
+	Color  Vec3 // linear, times intensity
+	Radius float64
+	Skip   [3]int // its own block, or -1s
+}
+
+// Sources lists the lights: placed ones and one per glowing block.
+func (L *Lighter) Sources() []LightSource {
+	out := make([]LightSource, len(L.Lights))
+	for i, pl := range L.Lights {
+		out[i] = LightSource{pl.Pos, pl.color, pl.Radius, pl.skip}
+	}
+	return out
+}

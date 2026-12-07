@@ -144,8 +144,9 @@ func (w *World) Block(b uint8) *BlockType {
 // and returns the first solid cell hit. skip, if in bounds, is a cell that
 // never counts as a hit (the light's own block).
 func (w *World) Raycast(o, d Vec3, maxT float64, skip [3]int) (hit bool, t float64, cell [3]int, face int) {
-	// clip to the grid box, extended upward as open sky
+	// clip to the grid box
 	t0, t1 := 0.0, maxT
+	entry := -1
 	for a := range 3 {
 		var oa, da, hi float64
 		switch a {
@@ -166,7 +167,10 @@ func (w *World) Raycast(o, d Vec3, maxT float64, skip [3]int) (hit bool, t float
 		if ta > tb {
 			ta, tb = tb, ta
 		}
-		t0, t1 = max(t0, ta), min(t1, tb)
+		if ta > t0 {
+			t0, entry = ta, a
+		}
+		t1 = min(t1, tb)
 		if t0 > t1 {
 			return false, 0, cell, 0
 		}
@@ -180,6 +184,9 @@ func (w *World) Raycast(o, d Vec3, maxT float64, skip [3]int) (hit bool, t float
 	tMaxZ, tDZ := boundary(p.Z, d.Z, z), invAbs(d.Z)
 	tc := t0
 	face = -1
+	if entry >= 0 {
+		face = faceFrom(entry, [3]int{stepX, stepY, stepZ}[entry])
+	}
 	for {
 		if v := w.Vox[(z*w.D+y)*w.W+x]; v != 0 && !(x == skip[0] && y == skip[1] && z == skip[2]) {
 			return true, tc, [3]int{x, y, z}, face

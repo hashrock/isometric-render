@@ -1,0 +1,319 @@
+// Package gpu draws isometric voxel scenes with a MyGo shader, on Metal,
+// Direct3D 11, OpenGL or WebGL 2 (and MyGo's CPU renderer where there is
+// no GPU). The light stays baked on the CPU (engine.Lightmap): soft sky
+// occlusion, soft shadows, lamps and bounce; the GPU walks the grid for
+// every pixel each frame, so turning, zooming and moving cost nothing.
+package gpu
+
+import (
+	_ "embed"
+	"image"
+	"math"
+	"sort"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
+	"github.com/hashrock/isometric-render/engine"
+)
+
+//go:embed voxel.kage
+var source string
+
+var voxelShader = shader.MustCompile(source)
+
+const (
+	maxSprites = 32
+	maxGlows   = 24
+	maxBlocks  = 64
+	atlasW     = 1024
+)
+
+// Renderer holds the textures of one bake.
+type Renderer struct {
+	bake              any // the bake the textures show, to tell when to upload
+	vox, index, lm    *ui.Bitmap
+	atlas             *ui.Bitmap
+	cols, lmCols, lmN int
+	size              [3]int
+	frames            map[*engine.SpriteFrame][4]float32
+	blocks            []float32
+	world             *engine.World
+	sources           []engine.LightSource
+	values            map[string]any
+}
+
+// Upload builds the textures of a bake: its world, lightmap and lighter,
+// and the sprites to draw. key names the bake: nothing is done for the
+// same key twice.
+func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engine.Lighter, sprites map[string]*engine.Sprite) {
+	if r.bake == key && key != nil {
+		return
+	}
+	r.bake, r.world = key, w
+	r.size = [3]int{w.W, w.D, w.H}
+	r.cols = max(1, min(w.H, 4096/w.W))
+	rows := (w.H + r.cols - 1) / r.cols
+	vox := image.NewRGBA(image.Rect(0, 0, w.W*r.cols, w.D*rows))
+	idx := image.NewRGBA(vox.Bounds())
+	for z := range w.H {
+		ox, oy := (z%r.cols)*w.W, (z/r.cols)*w.D
+		for y := range w.D {
+			for x := range w.W {
+				b := w.Get(x, y, z)
+				o := vox.PixOffset(ox+x, oy+y)
+				vox.Pix[o+3], idx.Pix[o+3] = 255, 255
+				if b == 0 {
+					continue
+				}
+				mask, base := 0, int32(-1)
+				for f := range 6 {
+					if i := lm.Index[((z*w.D+y)*w.W+x)*6+f]; i >= 0 {
+						mask |= 1 << f
+						if base < 0 {
+							base = i
+						}
+					}
+				}
+				vox.Pix[o], vox.Pix[o+1] = b, uint8(mask)
+				if base >= 0 {
+					idx.Pix[o], idx.Pix[o+1], idx.Pix[o+2] = uint8(base), uint8(base>>8), uint8(base>>16)
+				}
+			}
+		}
+	}
+	// the lightmap: one (N+1)² tile per face
+	r.lmN = lm.N
+	n := lm.N + 1
+	r.lmCols = 4096 / n
+	lrows := max(1, (len(lm.Faces)+r.lmCols-1)/r.lmCols)
+	lmi := image.NewRGBA(image.Rect(0, 0, r.lmCols*n, lrows*n))
+	enc := func(x float64) uint8 {
+		e := math.Pow(x/(1+x), 1/2.2)
+		return uint8(min(math.Round(e*255), 254))
+	}
+	for fi := range lm.Faces {
+		tx, ty := (fi%r.lmCols)*n, (fi/r.lmCols)*n
+		for j := range n {
+			for i := range n {
+				c := lm.Data[fi*n*n+j*n+i]
+				o := lmi.PixOffset(tx+i, ty+j)
+				lmi.Pix[o], lmi.Pix[o+1], lmi.Pix[o+2], lmi.Pix[o+3] = enc(c.X), enc(c.Y), enc(c.Z), 255
+			}
+		}
+	}
+	r.vox, r.index, r.lm = ui.NewBitmap(vox), ui.NewBitmap(idx), ui.NewBitmap(lmi)
+	r.buildAtlas(w, sprites)
+	r.sources = nil
+	if L != nil {
+		r.sources = L.Sources()
+	}
+}
+
+// buildAtlas packs block textures (rows of 24×8) and sprite frames.
+func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite) {
+	nb := min(len(w.Palette), maxBlocks)
+	r.blocks = make([]float32, maxBlocks*4)
+	for i := 1; i < nb; i++ {
+		r.blocks[i*4], r.blocks[i*4+1] = float32(w.Palette[i].Emit), float32(w.Palette[i].Gloss)
+	}
+	// shelf-pack the frames below the block rows
+	type item struct {
+		f *engine.SpriteFrame
+	}
+	var items []*engine.SpriteFrame
+	names := make([]string, 0, len(sprites))
+	for k := range sprites {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		items = append(items, sprites[k].Frames...)
+	}
+	r.frames = map[*engine.SpriteFrame][4]float32{}
+	x, y, shelf := 0, nb*8+1, 0
+	place := map[*engine.SpriteFrame][2]int{}
+	for _, f := range items {
+		if x+f.W > atlasW {
+			x, y, shelf = 0, y+shelf+1, 0
+		}
+		place[f] = [2]int{x, y}
+		x += f.W + 1
+		shelf = max(shelf, f.H)
+	}
+	h := y + shelf + 1
+	img := image.NewRGBA(image.Rect(0, 0, atlasW, h))
+	for b := 1; b < nb; b++ {
+		bt := &w.Palette[b]
+		for kind := range 3 {
+			for ty := range engine.TexSize {
+				for tx := range engine.TexSize {
+					cr, cg, cb := engine.SRGB8(bt.Texel(kind, tx, ty))
+					o := img.PixOffset(kind*8+tx, b*8+ty)
+					img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = cr, cg, cb, 255
+				}
+			}
+		}
+	}
+	for f, p := range place {
+		for yy := range f.H {
+			copy(img.Pix[img.PixOffset(p[0], p[1]+yy):], f.Src.Pix[yy*f.Src.Stride:yy*f.Src.Stride+f.W*4])
+		}
+		r.frames[f] = [4]float32{float32(p[0]), float32(p[1]), float32(f.W), float32(f.H)}
+	}
+	r.atlas = ui.NewBitmap(img)
+}
+
+// Frame is what Draw needs besides the textures.
+type Frame struct {
+	Cam      engine.Camera // Zoom in device pixels per half tile
+	Env      engine.Env
+	Entities []engine.Entity
+	Sprites  map[string]*engine.Sprite
+	Lighter  *engine.Lighter // lights the sprites; nil for white
+	Time     float64
+	Outline  float64
+}
+
+// Draw paints the scene into r of p.
+func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
+	if r.vox == nil {
+		return
+	}
+	scale := float64(p.Scale())
+	pw, ph := int(float64(box.W)*scale), int(float64(box.H)*scale)
+	v := f.Cam.Bind(pw, ph)
+	k := 1 / scale
+	ex := [2]float64{v.Ex[0] * k, v.Ex[1] * k}
+	ey := [2]float64{v.Ey[0] * k, v.Ey[1] * k}
+	det := ex[0]*ey[1] - ey[0]*ex[1]
+	inv := []float32{float32(ey[1] / det), float32(-ey[0] / det), float32(-ex[1] / det), float32(ex[0] / det)}
+	S := f.Cam.Zoom * k // DIPs per half tile
+	env := f.Env
+	w := r.world
+
+	// depth range of the world box, for haze
+	dmin, dmax := math.Inf(1), math.Inf(-1)
+	for i := range 8 {
+		c := engine.V(float64(i&1*w.W), float64(i>>1&1*w.D), float64(i>>2&1*w.H))
+		_, _, d := v.Project(c)
+		dmin, dmax = math.Min(dmin, d), math.Max(dmax, d)
+	}
+	sun := env.SunDir()
+	lin := func(hex string) []float32 {
+		c := engine.Hex(hex)
+		return []float32{float32(c.X), float32(c.Y), float32(c.Z)}
+	}
+	glossSky := engine.Hex(env.HorizonColor).Lerp(engine.Hex(env.SkyColor), 0.6).Mul(env.SkyIntensity * 1.1)
+	glossSun := engine.Hex(env.SunColor).Mul(env.SunIntensity)
+	glint := sun.Add(v.D).Norm()
+	u := map[string]any{
+		"Ex": []float32{float32(ex[0]), float32(ex[1])}, "Ey": []float32{float32(ey[0]), float32(ey[1])},
+		"EzY": float32(v.Ez[1] * k), "Center": []float32{box.W / 2, box.H / 2}, "Inv": inv,
+		"Focus": vec(f.Cam.Focus), "Dir": vec(v.D),
+		"Size": []float32{float32(w.W), float32(w.D), float32(w.H)},
+		"Cols": float32(r.cols), "LmN": float32(r.lmN), "LmCols": float32(r.lmCols), "Blocks": r.blocks,
+		"BgTop": lin(env.BgTop), "BgBot": lin(env.BgBottom), "Exposure": float32(env.Exposure),
+		"Fog": float32(env.Fog), "DepthMin": float32(dmin), "DepthMax": float32(dmax), "Outline": float32(f.Outline),
+		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
+		"SunLum": float32(math.Max(env.SunIntensity*math.Max(sun.Z, 0), 1e-3)), "Time": float32(f.Time),
+	}
+	r.sprites(u, &v, f, k, S)
+	r.glows(u, &v, k, S)
+	voxelShader.Draw(p, box, shader.Options{Uniforms: u, Images: [4]*ui.Bitmap{r.vox, r.lm, r.index, r.atlas}})
+}
+
+func vec(c engine.Vec3) []float32 { return []float32{float32(c.X), float32(c.Y), float32(c.Z)} }
+
+func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float64) {
+	type item struct {
+		e *engine.Entity
+		d float64
+	}
+	var items []item
+	for i := range f.Entities {
+		_, _, d := v.Project(f.Entities[i].Pos)
+		items = append(items, item{&f.Entities[i], d})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].d < items[j].d })
+	if len(items) > maxSprites {
+		items = items[len(items)-maxSprites:] // keep the nearest
+	}
+	rect := make([]float32, maxSprites*4)
+	src := make([]float32, maxSprites*4)
+	a := make([]float32, maxSprites*4)
+	tint := make([]float32, maxSprites*4)
+	feet := make([]float32, maxSprites*4)
+	toward := engine.V(v.D.X, v.D.Y, 0).Norm()
+	n := 0
+	for _, it := range items {
+		e := it.e
+		sp := f.Sprites[e.Sprite]
+		if sp == nil {
+			continue
+		}
+		fr := sp.FrameAt(e, v, f.Time)
+		at, ok := r.frames[fr]
+		if fr == nil || !ok {
+			continue
+		}
+		scale := e.Scale
+		if scale <= 0 {
+			scale = 1
+		}
+		px := engine.K * S / sp.Def.PPU * scale // DIPs per art pixel
+		fx, fy, fd := v.Project(e.Pos)
+		fx, fy = fx*k, fy*k
+		w, h := float64(fr.W)*px, float64(fr.H)*px
+		i := n * 4
+		rect[i], rect[i+1], rect[i+2], rect[i+3] = float32(fx-w/2), float32(fy-h), float32(w), float32(h)
+		copy(src[i:], at[:])
+		sil := float32(0)
+		if e.Silhouette {
+			sil = 1
+		}
+		a[i], a[i+1], a[i+2] = float32(fd), float32(v.D.Z/(engine.K*S)), sil
+		light := engine.V(1, 1, 1)
+		if f.Lighter != nil {
+			light = f.Lighter.At(e.Pos.Add(engine.V(0, 0, 0.7)).Add(toward.Mul(0.3)), toward, true)
+		}
+		light = light.Add(engine.V(e.Glow, e.Glow, e.Glow))
+		tint[i], tint[i+1], tint[i+2] = float32(light.X), float32(light.Y), float32(light.Z)
+		if e.Shadow == nil || *e.Shadow {
+			tint[i+3] = float32(math.Max(0.32*scale*float64(fr.W)/sp.Def.PPU, 0.2))
+		}
+		feet[i], feet[i+1], feet[i+2] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z)
+		n++
+	}
+	u["NSpr"] = n
+	u["SprRect"], u["SprSrc"], u["SprA"], u["SprTint"], u["SprFeet"] = rect, src, a, tint, feet
+}
+
+// glows adds a soft halo around the visible lights: the bloom of the CPU
+// renderer, done as sprites of light.
+func (r *Renderer) glows(u map[string]any, v *engine.View, k, S float64) {
+	type g struct {
+		x, y, rad float64
+		c         engine.Vec3
+		score     float64
+	}
+	var gs []g
+	for _, s := range r.sources {
+		// hidden from the viewer: no halo
+		if hit, _, _, _ := r.world.Raycast(s.Pos, v.D, 1e9, s.Skip); hit {
+			continue
+		}
+		x, y, _ := v.Project(s.Pos)
+		x, y = x*k, y*k
+		c := s.Color.Mul(0.06)
+		gs = append(gs, g{x, y, 1.6 * engine.K * S, c, c.MaxComp()})
+	}
+	sort.Slice(gs, func(i, j int) bool { return gs[i].score > gs[j].score })
+	pos := make([]float32, maxGlows*4)
+	col := make([]float32, maxGlows*4)
+	n := min(len(gs), maxGlows)
+	for i := range n {
+		pos[i*4], pos[i*4+1], pos[i*4+2] = float32(gs[i].x), float32(gs[i].y), float32(gs[i].rad)
+		col[i*4], col[i*4+1], col[i*4+2] = float32(gs[i].c.X), float32(gs[i].c.Y), float32(gs[i].c.Z)
+	}
+	u["NGlow"], u["GlowPos"], u["GlowCol"] = n, pos, col
+}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hashrock/isometric-render/engine"
+	"github.com/hashrock/isometric-render/gpu"
 )
 
 var debug = os.Getenv("ISO_DEBUG") != ""
@@ -42,6 +43,14 @@ type Editor struct {
 	Scene *engine.Scene
 	// Sync renders on the calling thread (headless screenshots, tests).
 	Sync bool
+	// ForceGPU draws with the shader even where MyGo renders on the CPU
+	// (tests run the shader interpreted).
+	ForceGPU bool
+
+	gpu       gpu.Renderer
+	gpuOn     *ui.Signal[bool]
+	usingGPU  bool
+	spriteGen int
 
 	// UI state, in signals the panels show.
 	tool      *ui.Signal[Tool]
@@ -111,6 +120,11 @@ type bakeResult struct {
 	lighter *engine.Lighter
 	env     engine.Env
 	high    bool
+}
+
+type gpuKey struct {
+	b   *bakeResult
+	gen int
 }
 
 type renderKey struct {
@@ -184,6 +198,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.quality = ui.NewSignal(true)
 	e.dirtyName = ui.NewSignal(false)
 	e.outline = ui.NewSignal(0.35)
+	e.gpuOn = ui.NewSignal(true)
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}
@@ -263,7 +278,7 @@ func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.
 }
 
 // tick runs every frame: it starts bakes and renders as needed.
-func (e *Editor) tick(pw, ph int) {
+func (e *Editor) tick(pw, ph int, cpu bool) {
 	e.mu.Lock()
 	b, gen := e.baked, e.gen
 	e.mu.Unlock()
@@ -280,7 +295,7 @@ func (e *Editor) tick(pw, ph int) {
 			e.kickBake(true)
 		}
 	}
-	if b == nil {
+	if b == nil || !cpu {
 		return
 	}
 	// pick up a finished render
@@ -514,6 +529,7 @@ func (e *Editor) ImportSprite(path string) error {
 	}
 	e.Scene.Defs = append(e.Scene.Defs, def)
 	e.Scene.ReloadSprites()
+	e.spriteGen++
 	if _, errs := e.Scene.Sprites(); len(errs) > 0 {
 		return errs[0]
 	}

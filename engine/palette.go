@@ -177,3 +177,6 @@ func (b *BlockType) Swatch() (top, side Vec3) {
 
 // SRGB8 converts a linear color to 8-bit sRGB.
 func SRGB8(c Vec3) (r, g, b uint8) { return toSRGB8(c.X), toSRGB8(c.Y), toSRGB8(c.Z) }
+
+// Texel returns texel x, y of a face texture (0 top, 1 side, 2 bottom), linear.
+func (b *BlockType) Texel(kind, x, y int) Vec3 { return b.tex[kind][y*TexSize+x] }

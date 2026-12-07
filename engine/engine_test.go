@@ -97,3 +97,29 @@ func TestLightIsSoft(t *testing.T) {
 		t.Fatalf("the lamp adds no light: %v vs %v", near, before)
 	}
 }
+
+// TestRayPickMatchesRaster checks that the grid walk picks the faces the
+// rasterizer drew, over a whole image.
+func TestRayPickMatchesRaster(t *testing.T) {
+	s := DemoScene(20)
+	for _, a := range []float64{0, 90, 37} {
+		s.Camera.Angle = a
+		lm := s.Lighter(QualityDraft).Bake()
+		fr := Render(s.World, lm, s.Env, s.Camera, RenderOpts{W: 320, H: 200, SSAA: 1})
+		bad, n := 0, 0
+		for y := 0; y < fr.H; y += 3 {
+			for x := 0; x < fr.W; x += 3 {
+				want, ok1 := fr.Pick(x, y)
+				got, ok2 := fr.View.Pick(s.World, float64(x)+0.5, float64(y)+0.5)
+				n++
+				if ok1 != ok2 || want != got {
+					bad++
+				}
+			}
+		}
+		// edges of faces may round either way
+		if float64(bad)/float64(n) > 0.02 {
+			t.Fatalf("angle %v: %d of %d pixels pick another face", a, bad, n)
+		}
+	}
+}

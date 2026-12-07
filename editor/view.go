@@ -205,6 +205,7 @@ func (e *Editor) rightPanel() {
 		})
 		slider("Outline", e.outline, 0, 1, func(float64) {})
 		ui.Switch(e.quality, "Refine light when idle")
+		ui.Switch(e.gpuOn, "GPU renderer (Metal / D3D / GL)")
 
 		ui.Text("LIGHT TOOL (L)").Style(heading)
 		ui.Row().Style(s.Gap(6)).Children(func() {
@@ -341,6 +342,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.frame = nil
 	e.frameRes.Store(nil)
 	sc.Sprites()
+	e.spriteGen++
 	e.changed()
 	e.dirtyName.Set(false)
 }
