@@ -1,0 +1,301 @@
+package editor
+
+import (
+	"image/png"
+	"math"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/hashrock/isometric-render/engine"
+)
+
+// flat makes a 16×16 grass floor scene with a hero on it.
+func flat() *engine.Scene {
+	s := engine.NewScene(16, 16, 8)
+	s.World.Fill(0, 0, 0, 15, 15, 0, engine.BGrass)
+	s.Camera = engine.Camera{Focus: engine.V(8, 8, 1), Zoom: 24}
+	s.Defs = []engine.SpriteDef{{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", FPS: 6, PPU: 12}}
+	s.Entities = []engine.Entity{{Name: "hero", Sprite: "hero", Pos: engine.V(4.5, 4.5, 1), Facing: 90, Silhouette: true}}
+	return s
+}
+
+type rig struct {
+	t  *testing.T
+	e  *Editor
+	tt *ui.Tester
+}
+
+func newRig(t *testing.T, s *engine.Scene) *rig {
+	e := New(s, "")
+	e.Sync = true
+	tt := ui.NewTester(e.View, 1200, 800)
+	r := &rig{t, e, tt}
+	r.steps(3)
+	return r
+}
+
+// steps runs n frames of 1/60 s, so the game loop updates.
+func (r *rig) steps(n int) {
+	for range n {
+		r.tt.Advance(time.Second / 60)
+	}
+}
+
+// at returns the window point where world point p shows.
+func (r *rig) at(p engine.Vec3) ui.Point {
+	v := r.e.view()
+	x, y := r.e.toDIP(&v, p)
+	return ui.Point{X: x, Y: y}
+}
+
+func (r *rig) click(p engine.Vec3, button int) {
+	pt := r.at(p)
+	r.tt.MoveTo(pt)
+	r.steps(1)
+	r.tt.PressButton(pt, button, 1)
+	r.steps(1)
+	r.tt.ReleaseButton(pt, button)
+	r.steps(2)
+}
+
+func (r *rig) key(k ui.Key) {
+	r.tt.KeyPress(0, k)
+	r.steps(1)
+	r.tt.KeyRelease(0, k)
+	r.steps(1)
+}
+
+func (r *rig) shot(name string) {
+	if os.Getenv("SHOTS") == "" {
+		return
+	}
+	os.MkdirAll("../out/test", 0o755)
+	f, _ := os.Create("../out/test/" + name + ".png")
+	defer f.Close()
+	png.Encode(f, r.tt.Image())
+}
+
+func TestPlaceRemoveUndo(t *testing.T) {
+	r := newRig(t, flat())
+	w := r.e.Scene.World
+	top := engine.V(8.5, 8.5, 1) // the top face of block 8,8,0
+	r.click(top, 0)
+	if got := w.Get(8, 8, 1); got != engine.BGrass {
+		t.Fatalf("left click placed %d at 8,8,1, want grass", got)
+	}
+	r.shot("placed")
+	// now the cursor is over the new block's top: right click removes it
+	r.click(engine.V(8.5, 8.5, 2), 1)
+	if w.Solid(8, 8, 1) {
+		t.Fatalf("right click did not remove 8,8,1")
+	}
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if !w.Solid(8, 8, 1) {
+		t.Fatalf("undo did not bring back 8,8,1")
+	}
+	// hotbar slot 3 is stone
+	r.key(ui.Key3)
+	if r.e.slot.Peek() != 2 {
+		t.Fatalf("key 3 chose slot %d", r.e.slot.Peek())
+	}
+	r.click(engine.V(5.5, 8.5, 1), 0)
+	if got := w.Get(5, 8, 1); got != engine.BStone {
+		t.Fatalf("placed %d, want stone", got)
+	}
+}
+
+func TestSideFacePlacement(t *testing.T) {
+	s := flat()
+	s.World.Fill(8, 8, 1, 8, 8, 3, engine.BStone) // a pillar
+	r := newRig(t, s)
+	// the +X face of the pillar's middle block, seen from the default view
+	r.click(engine.V(9, 8.5, 2.5), 0)
+	if !r.e.Scene.World.Solid(9, 8, 2) {
+		t.Fatalf("clicking the +X face did not place at 9,8,2")
+	}
+}
+
+func TestDragPaintsOnAPlane(t *testing.T) {
+	r := newRig(t, flat())
+	w := r.e.Scene.World
+	a, b := r.at(engine.V(3.5, 10.5, 1)), r.at(engine.V(9.5, 10.5, 1))
+	r.tt.MoveTo(a)
+	r.steps(1)
+	r.tt.PressButton(a, 0, 1)
+	r.steps(1)
+	for i := 1; i <= 12; i++ {
+		p := ui.Point{X: a.X + (b.X-a.X)*float32(i)/12, Y: a.Y + (b.Y-a.Y)*float32(i)/12}
+		r.tt.MoveTo(p)
+		r.steps(1)
+	}
+	r.tt.ReleaseButton(b, 0)
+	r.steps(2)
+	for x := 3; x <= 9; x++ {
+		if !w.Solid(x, 10, 1) {
+			t.Errorf("drag skipped %d,10,1", x)
+		}
+		if w.Solid(x, 10, 2) {
+			t.Errorf("drag stacked up at %d,10,2", x)
+		}
+	}
+	r.shot("drag")
+}
+
+func TestRectTool(t *testing.T) {
+	r := newRig(t, flat())
+	r.key(ui.KeyF)
+	if r.e.tool.Peek() != ToolRect {
+		t.Fatal("F did not choose the rect tool")
+	}
+	a, b := r.at(engine.V(2.5, 2.5, 1)), r.at(engine.V(5.5, 4.5, 1))
+	r.tt.MoveTo(a)
+	r.steps(1)
+	r.tt.PressButton(a, 0, 1)
+	r.steps(1)
+	r.tt.MoveTo(b)
+	r.steps(2)
+	r.tt.ReleaseButton(b, 0)
+	r.steps(2)
+	n := 0
+	for y := 2; y <= 4; y++ {
+		for x := 2; x <= 5; x++ {
+			if r.e.Scene.World.Solid(x, y, 1) {
+				n++
+			}
+		}
+	}
+	if n != 12 {
+		t.Fatalf("rect filled %d of 12 cells", n)
+	}
+}
+
+func TestLayerMode(t *testing.T) {
+	r := newRig(t, flat())
+	r.key(ui.KeyBracketRight)
+	r.key(ui.KeyBracketRight)
+	r.key(ui.KeyBracketRight)
+	if !r.e.planeMode.Peek() || r.e.layer.Peek() != 3 {
+		t.Fatalf("layer mode %v at %d", r.e.planeMode.Peek(), r.e.layer.Peek())
+	}
+	r.click(engine.V(6.5, 6.5, 3), 0)
+	if !r.e.Scene.World.Solid(6, 6, 3) {
+		t.Fatal("layer click did not place at z=3")
+	}
+	r.shot("layer")
+}
+
+func TestLightsAndSprites(t *testing.T) {
+	r := newRig(t, flat())
+	r.key(ui.KeyL)
+	r.click(engine.V(10.5, 10.5, 1), 0)
+	if len(r.e.Scene.Lights) != 1 {
+		t.Fatalf("%d lights after a light click", len(r.e.Scene.Lights))
+	}
+	r.click(engine.V(10.5, 10.5, 1), 1)
+	if len(r.e.Scene.Lights) != 0 {
+		t.Fatalf("right click left %d lights", len(r.e.Scene.Lights))
+	}
+	r.key(ui.KeyP)
+	r.click(engine.V(12.5, 6.5, 1), 0)
+	if len(r.e.Scene.Entities) != 2 {
+		t.Fatalf("%d entities after placing a sprite", len(r.e.Scene.Entities))
+	}
+}
+
+func TestRotateAndZoom(t *testing.T) {
+	r := newRig(t, flat())
+	r.key(ui.KeyE)
+	r.steps(60)
+	if a := r.e.Scene.Camera.Angle; math.Abs(a-90) > 0.01 {
+		t.Fatalf("angle %v after E, want 90", a)
+	}
+	z := r.e.Scene.Camera.Zoom
+	r.key(ui.KeyEqual)
+	r.steps(40)
+	if r.e.Scene.Camera.Zoom <= z {
+		t.Fatalf("zoom did not grow: %v", r.e.Scene.Camera.Zoom)
+	}
+	// placing still lands where the cursor is after rotating
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if !r.e.Scene.World.Solid(8, 8, 1) {
+		t.Fatal("placing after rotation missed")
+	}
+	r.shot("rotated")
+}
+
+func TestPlayWalksAndCollides(t *testing.T) {
+	s := flat()
+	s.World.Fill(7, 0, 1, 7, 15, 2, engine.BStone) // a wall two high at x=7
+	r := newRig(t, s)
+	r.key(ui.KeyTab)
+	if !r.e.playing.Peek() {
+		t.Fatal("Tab did not start play")
+	}
+	h := r.e.hero()
+	start := h.Pos
+	// walk toward +X: in the default view +X is screen right-down
+	r.tt.KeyPress(0, ui.KeyD)
+	r.tt.KeyPress(0, ui.KeyS)
+	r.steps(150)
+	r.tt.KeyRelease(0, ui.KeyD)
+	r.tt.KeyRelease(0, ui.KeyS)
+	r.steps(5)
+	if h.Pos.X <= start.X+1 {
+		t.Fatalf("hero did not walk: %v → %v", start, h.Pos)
+	}
+	if h.Pos.X > 7-0.2 {
+		t.Fatalf("hero walked through the wall: %v", h.Pos)
+	}
+	if h.Pos.Z != 1 {
+		t.Fatalf("hero not on the ground: z=%v", h.Pos.Z)
+	}
+	r.shot("play")
+	// a single block is a step: lower the wall and walk over it
+	s.World.Fill(7, 0, 2, 7, 15, 2, engine.BAir)
+	r.tt.KeyPress(0, ui.KeyD)
+	r.tt.KeyPress(0, ui.KeyS)
+	r.steps(90)
+	r.tt.KeyRelease(0, ui.KeyD)
+	r.tt.KeyRelease(0, ui.KeyS)
+	r.steps(30)
+	if h.Pos.X < 7.5 {
+		t.Fatalf("hero did not step over a one-block ledge: %v", h.Pos)
+	}
+	r.key(ui.KeyTab)
+	if r.e.playing.Peek() {
+		t.Fatal("Tab did not stop play")
+	}
+}
+
+// TestAsyncPipeline runs bakes and renders on goroutines, as the app does,
+// and checks the viewport gets a frame and follows an edit.
+func TestAsyncPipeline(t *testing.T) {
+	e := New(flat(), "")
+	tt := ui.NewTester(e.View, 1200, 800)
+	wait := func(cond func() bool) bool {
+		for range 300 {
+			tt.Advance(time.Second / 60)
+			if cond() {
+				return true
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return false
+	}
+	if !wait(func() bool { return e.frame != nil }) {
+		t.Fatal("no frame from the async renderer")
+	}
+	first := e.frame
+	e.checkpoint()
+	e.Scene.World.Set(8, 8, 1, engine.BLamp)
+	e.changed()
+	if !wait(func() bool { return e.frame != first && e.frame.bake.world.Get(8, 8, 1) == engine.BLamp }) {
+		t.Fatal("the frame did not follow the edit")
+	}
+	if !wait(func() bool { return e.frame.bake.high }) {
+		t.Fatal("no high quality refinement")
+	}
+}
