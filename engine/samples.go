@@ -1,9 +1,6 @@
 package engine
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // Sample scenes built from the library's parts and prefabs.
 
@@ -104,16 +101,6 @@ func (s *Scene) AddLibraryPrefabs() {
 				continue
 			}
 			name := l.World.Palette[v].Name
-			if _, ok := ids[name]; !ok && strings.HasPrefix(name, "leafy-") {
-				// a crown's part: bring it and its turns over
-				for r := range 4 {
-					b := l.World.Palette[int(v)+r]
-					b.Part = append([]uint8(nil), b.Part...)
-					ids[b.Name] = ID(len(s.World.Palette))
-					s.World.Palette = append(s.World.Palette, b)
-					s.World.prepEntry(len(s.World.Palette) - 1)
-				}
-			}
 			p.Vox[i] = ids[name]
 		}
 		s.Prefabs = append(s.Prefabs, p)
