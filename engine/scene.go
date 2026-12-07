@@ -45,28 +45,17 @@ func NewScene(w, d, h int) *Scene {
 		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}}
 }
 
-func encodeRLE(v []uint8) string {
-	var out []byte
-	for i := 0; i < len(v); {
-		j := i
-		for j < len(v) && v[j] == v[i] && j-i < 255 {
-			j++
-		}
-		out = append(out, byte(j-i), v[i])
-		i = j
-	}
-	return base64.StdEncoding.EncodeToString(out)
-}
-
-func decodeRLE(s string, n int) ([]uint8, error) {
+// decodeRLE reads the voxels of a version 1 file: (count, value) byte
+// pairs, base64.
+func decodeRLE(s string, n int) ([]ID, error) {
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]uint8, 0, n)
+	out := make([]ID, 0, n)
 	for i := 0; i+1 < len(b); i += 2 {
 		for range int(b[i]) {
-			out = append(out, b[i+1])
+			out = append(out, ID(b[i+1]))
 		}
 	}
 	if len(out) != n {
@@ -78,7 +67,7 @@ func decodeRLE(s string, n int) ([]uint8, error) {
 // Marshal encodes the scene as JSON.
 func (s *Scene) Marshal() ([]byte, error) {
 	w := s.World
-	f := sceneFile{Version: 1, Size: [3]int{w.W, w.D, w.H}, Palette: w.Palette, Voxels: encodeRLE(w.Vox),
+	f := sceneFile{Version: 2, Size: [3]int{w.W, w.D, w.H}, Palette: w.Palette, Voxels: encodeCells(w.Vox),
 		Lights: s.Lights, Env: s.Env, Camera: s.Camera, Sprites: s.Defs, Entities: s.Entities,
 		Prefabs: s.Prefabs, Instances: s.Instances, Weather: s.Weather}
 	return json.MarshalIndent(f, "", "  ")
@@ -104,7 +93,12 @@ func Load(path string) (*Scene, error) {
 		return nil, err
 	}
 	n := f.Size[0] * f.Size[1] * f.Size[2]
-	vox, err := decodeRLE(f.Voxels, n)
+	var vox []ID
+	if f.Version >= 2 {
+		vox, err = decodeCells(f.Voxels, n)
+	} else {
+		vox, err = decodeRLE(f.Voxels, n)
+	}
 	if err != nil {
 		return nil, err
 	}

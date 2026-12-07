@@ -4,7 +4,7 @@ import "math"
 
 // Block indices of the default palette.
 const (
-	BAir uint8 = iota
+	BAir ID = iota
 	BGrass
 	BDirt
 	BStone

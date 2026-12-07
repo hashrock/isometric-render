@@ -24,7 +24,7 @@ func Sample(name string) *Scene {
 
 // id returns the palette index of a named entry ("chair@w" for a turned
 // part); it panics on unknown names, which are bugs in the samples.
-func (s *Scene) id(name string) uint8 {
+func (s *Scene) id(name string) ID {
 	if name == "air" {
 		return 0
 	}

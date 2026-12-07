@@ -25,7 +25,7 @@ const (
 type insideState struct {
 	kind int
 	cell [3]int // the part's cell
-	part uint8
+	part engine.ID
 	inst int // the prefab's instance
 	name string
 	// the camera to go back to
@@ -56,14 +56,14 @@ func (e *Editor) ownerAt(c [3]int) int {
 }
 
 // placing returns what a placement puts down: the slot's block, turned.
-func (e *Editor) placing() uint8 {
+func (e *Editor) placing() engine.ID {
 	return e.Scene.World.Turned(e.currentBlock(), e.rot.Peek())
 }
 
 // setCell changes cell c (in editing units) to b, wherever the edit goes:
 // a part's sub-voxels, a prefab's cells, or the scene's blocks, where
 // removing a cell of an instance removes the instance.
-func (e *Editor) setCell(c [3]int, b uint8) bool {
+func (e *Editor) setCell(c [3]int, b engine.ID) bool {
 	sc := e.Scene
 	switch e.in.kind {
 	case insidePart:
@@ -79,11 +79,15 @@ func (e *Editor) setCell(c [3]int, b uint8) bool {
 			e.toast("A part holds materials, not other parts")
 			return false
 		}
+		if b > 255 {
+			e.toast("A part holds the first 255 materials only")
+			return false
+		}
 		i := engine.SubIndex(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub)
-		if bt.Part[i] == b || b != 0 && bt.Part[i] != 0 {
+		if engine.ID(bt.Part[i]) == b || b != 0 && bt.Part[i] != 0 {
 			return false // place only into empty sub-voxels
 		}
-		bt.Part[i] = b
+		bt.Part[i] = uint8(b)
 		sc.World.UpdatePart(e.in.part)
 		e.iconsChanged()
 		return true
@@ -121,7 +125,7 @@ func (e *Editor) setCell(c [3]int, b uint8) bool {
 	return true
 }
 
-func (e *Editor) fillBox(a, b [3]int, blk uint8) {
+func (e *Editor) fillBox(a, b [3]int, blk engine.ID) {
 	changed := false
 	for z := min(a[2], b[2]); z <= max(a[2], b[2]); z++ {
 		for y := min(a[1], b[1]); y <= max(a[1], b[1]); y++ {
@@ -315,7 +319,7 @@ func (e *Editor) iconsChanged() { e.iconVer++ }
 
 // partIcon returns the icon of palette entry id, or nil while it is made;
 // el is repainted when it is ready.
-func (e *Editor) partIcon(id uint8, el ui.Element) *ui.Bitmap {
+func (e *Editor) partIcon(id engine.ID, el ui.Element) *ui.Bitmap {
 	pal := e.Scene.World.Palette
 	if int(id) >= len(pal) {
 		return nil
@@ -427,7 +431,7 @@ func (e *Editor) pickAt(h hoverInfo) {
 	}
 	sc := e.Scene
 	t := [3]int{int(h.face.X), int(h.face.Y), int(h.face.Z)}
-	var v uint8
+	var v engine.ID
 	if o := e.ownerAt(t); o >= 0 && e.in.kind == insideNone {
 		e.stamp.Set(sc.Instances[o].Prefab)
 		e.rot.Set(sc.Instances[o].Rot)

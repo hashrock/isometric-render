@@ -76,7 +76,7 @@ type Editor struct {
 	// UI state, in signals the panels show.
 	tool      *ui.Signal[Tool]
 	slot      *ui.Signal[int] // hotbar slot 0..8
-	hotbar    *ui.Signal[[9]uint8]
+	hotbar    *ui.Signal[[9]engine.ID]
 	layer     *ui.Signal[int]
 	planeMode *ui.Signal[bool]
 	envName   *ui.Signal[string]
@@ -196,7 +196,7 @@ type snapshot struct {
 	palette   []engine.BlockType
 	prefabs   []*engine.Prefab
 	instances []engine.Instance
-	vox       []uint8
+	vox       []engine.ID
 	lights    []engine.PointLight
 	entities  []engine.Entity
 }
@@ -206,7 +206,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e := &Editor{Path: path, Scene: s}
 	e.tool = ui.NewSignal(ToolPen)
 	e.slot = ui.NewSignal(0)
-	e.hotbar = ui.NewSignal([9]uint8{engine.BGrass, engine.BDirt, engine.BStone, engine.BPlanks, engine.BBrick, engine.BLeaves, engine.BWater, engine.BLamp, engine.BCrystal})
+	e.hotbar = ui.NewSignal([9]engine.ID{engine.BGrass, engine.BDirt, engine.BStone, engine.BPlanks, engine.BBrick, engine.BLeaves, engine.BWater, engine.BLamp, engine.BCrystal})
 	e.layer = ui.NewSignal(0)
 	e.planeMode = ui.NewSignal(false)
 	e.envName = ui.NewSignal("custom")
@@ -404,11 +404,11 @@ func (e *Editor) cameraMoving() bool {
 
 func (e *Editor) snapshot() snapshot {
 	s := e.Scene
-	sn := snapshot{vox: append([]uint8(nil), s.World.Vox...), lights: append([]engine.PointLight(nil), s.Lights...), entities: append([]engine.Entity(nil), s.Entities...),
+	sn := snapshot{vox: append([]engine.ID(nil), s.World.Vox...), lights: append([]engine.PointLight(nil), s.Lights...), entities: append([]engine.Entity(nil), s.Entities...),
 		palette: clonePalette(s.World.Palette), instances: append([]engine.Instance(nil), s.Instances...)}
 	for _, p := range s.Prefabs {
 		q := *p
-		q.Vox = append([]uint8(nil), p.Vox...)
+		q.Vox = append([]engine.ID(nil), p.Vox...)
 		q.Children = append([]engine.Instance(nil), p.Children...)
 		sn.prefabs = append(sn.prefabs, &q)
 	}
@@ -466,7 +466,7 @@ func (e *Editor) Redo() {
 	e.toast("Redo")
 }
 
-func (e *Editor) currentBlock() uint8 { return e.hotbar.Peek()[e.slot.Peek()] }
+func (e *Editor) currentBlock() engine.ID { return e.hotbar.Peek()[e.slot.Peek()] }
 
 func (e *Editor) addLight(p engine.Vec3) {
 	e.checkpoint()

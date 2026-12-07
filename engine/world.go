@@ -44,17 +44,22 @@ func FacePoint(x, y, z, f int, u, v float64) Vec3 {
 	return Vec3{float64(x), float64(y), float64(z)}.Add(fr[0]).Add(fr[1].Mul(u)).Add(fr[2].Mul(v))
 }
 
+// ID is a palette index: what a cell holds. 0 is air. The materials
+// that parts are made of come first in a palette, below 256, so that a
+// part's voxels fit a byte each.
+type ID = uint16
+
 // World is a dense grid of blocks.
 type World struct {
-	W, D, H int     // size along X, Y, Z
-	Vox     []uint8 // palette index per cell; 0 is air
+	W, D, H int  // size along X, Y, Z
+	Vox     []ID // palette index per cell; 0 is air
 	Palette []BlockType
 }
 
 func NewWorld(w, d, h int) *World {
 	pal := DefaultPalette()
 	PrepPalette(pal)
-	return &World{W: w, D: d, H: h, Vox: make([]uint8, w*d*h), Palette: pal}
+	return &World{W: w, D: d, H: h, Vox: make([]ID, w*d*h), Palette: pal}
 }
 
 func (w *World) In(x, y, z int) bool {
@@ -63,14 +68,14 @@ func (w *World) In(x, y, z int) bool {
 
 func (w *World) idx(x, y, z int) int { return (z*w.D+y)*w.W + x }
 
-func (w *World) Get(x, y, z int) uint8 {
+func (w *World) Get(x, y, z int) ID {
 	if !w.In(x, y, z) {
 		return 0
 	}
 	return w.Vox[w.idx(x, y, z)]
 }
 
-func (w *World) Set(x, y, z int, b uint8) {
+func (w *World) Set(x, y, z int, b ID) {
 	if w.In(x, y, z) {
 		w.Vox[w.idx(x, y, z)] = b
 	}
@@ -79,7 +84,7 @@ func (w *World) Set(x, y, z int, b uint8) {
 func (w *World) Solid(x, y, z int) bool { return w.Get(x, y, z) != 0 }
 
 // Fill sets every cell of the box between two corners (inclusive).
-func (w *World) Fill(x0, y0, z0, x1, y1, z1 int, b uint8) {
+func (w *World) Fill(x0, y0, z0, x1, y1, z1 int, b ID) {
 	if x0 > x1 {
 		x0, x1 = x1, x0
 	}
@@ -128,7 +133,7 @@ func (w *World) Exposed(x, y, z, f int) bool {
 // Clone returns a deep copy of the voxels and the palette (parts change while editing).
 func (w *World) Clone() *World {
 	c := *w
-	c.Vox = append([]uint8(nil), w.Vox...)
+	c.Vox = append([]ID(nil), w.Vox...)
 	c.Palette = append([]BlockType(nil), w.Palette...)
 	for i := range c.Palette {
 		c.Palette[i].Part = append([]uint8(nil), c.Palette[i].Part...)
@@ -137,7 +142,7 @@ func (w *World) Clone() *World {
 }
 
 // Block returns the type of a palette index, or nil for air/unknown.
-func (w *World) Block(b uint8) *BlockType {
+func (w *World) Block(b ID) *BlockType {
 	if b == 0 || int(b) >= len(w.Palette) {
 		return nil
 	}

@@ -359,7 +359,7 @@ func (e *Editor) palette() {
 	ui.Segmented(e.palTab, "Blocks", "Parts", "Prefabs").Label("Palette").Style(s.Width(s.Fill))
 	ui.DynamicOn(func() [2]int { return [2]int{e.palTab.Get(), e.paletteVer.Get()} }, func(k [2]int) {
 		pal := e.Scene.World.Palette
-		choose := func(b uint8) {
+		choose := func(b engine.ID) {
 			hb := e.hotbar.Peek()
 			hb[e.slot.Peek()] = b
 			e.hotbar.Set(hb)
@@ -368,7 +368,7 @@ func (e *Editor) palette() {
 				e.tool.Set(ToolPen)
 			}
 		}
-		cell := func(b uint8, icon bool) {
+		cell := func(b engine.ID, icon bool) {
 			var el ui.Element
 			el = ui.Box().Style(s.Width(46), s.Height(46), s.Radius(8),
 				s.Background(func() s.Color {
@@ -393,7 +393,7 @@ func (e *Editor) palette() {
 					DrawCube(p, r.X+r.W/2, r.Y+r.H/2+1, 12, bt)
 				})
 		}
-		grid := func(ids []uint8, icon bool) {
+		grid := func(ids []engine.ID, icon bool) {
 			for row := 0; row < len(ids); row += 4 {
 				ui.Row().Style(s.Gap(6)).Children(func() {
 					for _, b := range ids[row:min(row+4, len(ids))] {
@@ -404,15 +404,15 @@ func (e *Editor) palette() {
 		}
 		switch k[0] {
 		case 0:
-			var ids []uint8
+			var ids []engine.ID
 			for i := 1; i < len(pal); i++ {
 				if !pal[i].IsPart() {
-					ids = append(ids, uint8(i))
+					ids = append(ids, engine.ID(i))
 				}
 			}
 			grid(ids, false)
 		case 1:
-			groups := map[string][]uint8{}
+			groups := map[string][]engine.ID{}
 			var order []string
 			for i := 1; i < len(pal); i++ {
 				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 || pal[i].Frame != 0 {
@@ -425,7 +425,7 @@ func (e *Editor) palette() {
 				if _, ok := groups[tag]; !ok {
 					order = append(order, tag)
 				}
-				groups[tag] = append(groups[tag], uint8(i))
+				groups[tag] = append(groups[tag], engine.ID(i))
 			}
 			for _, tag := range order {
 				ui.Text(strings.ToUpper(tag)).Style(small, s.MarginTop(4))

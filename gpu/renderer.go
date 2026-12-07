@@ -25,7 +25,7 @@ const (
 	maxSprites = 32
 	maxGlows   = 24
 	maxBlocks  = 256
-	atlasW     = 1024
+	atlasW     = 4096
 )
 
 // Renderer holds the textures of one bake.
@@ -76,7 +76,7 @@ func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engi
 						}
 					}
 				}
-				vox.Pix[o], vox.Pix[o+1] = b, uint8(mask)
+				vox.Pix[o], vox.Pix[o+1], vox.Pix[o+2] = uint8(b), uint8(mask), uint8(b>>8)
 				if base >= 0 {
 					idx.Pix[o], idx.Pix[o+1], idx.Pix[o+2] = uint8(base), uint8(base>>8), uint8(base>>16)
 				}
@@ -128,7 +128,7 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		items = append(items, sprites[k].Frames...)
 	}
 	r.frames = map[*engine.SpriteFrame][4]float32{}
-	x, y, shelf := 0, nb*8+1, 0
+	x, y, shelf := 0, entryRows(nb)*8+1, 0
 	place := map[*engine.SpriteFrame][2]int{}
 	for _, f := range items {
 		if x+f.W > atlasW {
@@ -146,7 +146,7 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 			for ty := range engine.TexSize {
 				for tx := range engine.TexSize {
 					cr, cg, cb := engine.SRGB8(bt.Texel(kind, tx, ty))
-					o := img.PixOffset(kind*8+tx, b*8+ty)
+					o := entryOff(img, b, kind*8+tx, ty)
 					img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = cr, cg, cb, 255
 				}
 			}
@@ -155,7 +155,7 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 	// entry info and part sub-voxels beside the textures
 	for b := 1; b < nb; b++ {
 		bt := &w.Palette[b]
-		o := img.PixOffset(24, b*8)
+		o := entryOff(img, b, 24, 0)
 		img.Pix[o] = uint8(min(math.Round(bt.Emit/8*255), 255))
 		img.Pix[o+1] = uint8(math.Round(bt.Gloss * 255))
 		img.Pix[o+3] = 255
@@ -163,7 +163,7 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 			// relief: how often voxels chip, drop on top, drop anywhere;
 			// whether there is any; the sunken texels, a byte per row
 			chip, bump, fluff, round, recess := bt.ReliefParams()
-			o3 := img.PixOffset(27, b*8)
+			o3 := entryOff(img, b, 27, 0)
 			img.Pix[o3], img.Pix[o3+1], img.Pix[o3+2], img.Pix[o3+3] = unit8(chip), unit8(bump), unit8(fluff), 255
 			if bt.Relief() {
 				img.Pix[o3+4] = 255
@@ -173,26 +173,26 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 			for k := range 3 {
 				for y := range engine.TexSize {
 					i := k*engine.TexSize + y
-					img.Pix[img.PixOffset(32+i/3, b*8)+i%3] = recess[k][y]
+					img.Pix[entryOff(img, b, 32+i/3, 0)+i%3] = recess[k][y]
 				}
 			}
 			for i := range 8 {
-				img.Pix[img.PixOffset(32+i, b*8)+3] = 255
+				img.Pix[entryOff(img, b, 32+i, 0)+3] = 255
 			}
 			continue
 		}
 		// animation: frames, fps×8, stride; this frame's face offset
-		o2 := img.PixOffset(25, b*8)
+		o2 := entryOff(img, b, 25, 0)
 		if bt.Frames > 1 {
 			img.Pix[o2], img.Pix[o2+1], img.Pix[o2+2] = uint8(bt.Frames), uint8(min(math.Round(bt.FPS*8), 255)), uint8(bt.Stride)
-			off := w.FrameFaceOffset(uint8(b))
+			off := w.FrameFaceOffset(engine.ID(b))
 			img.Pix[o2+4], img.Pix[o2+5] = uint8(off), uint8(off>>8)
 		}
 		img.Pix[o2+3], img.Pix[o2+7] = 255, 255
 		img.Pix[o+2] = 255
 		for s := range bt.Part {
 			mask, prefix := bt.PartMask(s)
-			o := img.PixOffset(32+s%128*2, b*8+s/128)
+			o := entryOff(img, b, 32+s%128*2, s/128)
 			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = bt.Part[s], mask, uint8(prefix), 255
 			img.Pix[o+4], img.Pix[o+7] = uint8(prefix>>8), 255
 		}
@@ -260,6 +260,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"Fog": float32(env.Fog), "DepthMin": float32(dmin), "DepthMax": float32(dmax), "Outline": float32(f.Outline),
 		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
 		"SunLum": float32(math.Max(env.SunIntensity*math.Max(sun.Z, 0), 1e-3)), "Time": float32(f.Time),
+		"EntryW": float32(entryW), "PerRow": float32(perRow),
 	}
 	ws := f.Weather.Setup(&v, w)
 	u["Weather"] = []float32{float32(ws.Code), float32(ws.Amount), float32(ws.Spacing), float32(ws.First)}
@@ -368,3 +369,17 @@ func (r *Renderer) glows(u map[string]any, v *engine.View, k, S float64) {
 }
 
 func unit8(v float64) uint8 { return uint8(min(max(math.Round(v*255), 0), 255)) }
+
+// Palette entries sit in the atlas side by side, entryW texels wide and 8
+// tall, perRow to a row: textures, info, then a part's voxels.
+var (
+	entryW = 32 + min(engine.Sub*engine.Sub*engine.Sub, 128)*2
+	perRow = atlasW / entryW
+)
+
+func entryRows(n int) int { return (n + perRow - 1) / perRow }
+
+// entryOff is the offset in img of texel x, y of palette entry b.
+func entryOff(img *image.RGBA, b, x, y int) int {
+	return img.PixOffset(b%perRow*entryW+x, b/perRow*8+y)
+}

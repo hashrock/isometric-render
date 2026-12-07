@@ -227,7 +227,7 @@ func NewLighter(w *World, env Env, lights []PointLight, q Quality) *Lighter {
 					n := 0
 					emit, r := 0.0, 0.0
 					for i, m := range b.Part {
-						mb := w.Block(m)
+						mb := w.Block(ID(m))
 						if mb == nil || !mb.Emissive() || mb.Radius < 0 {
 							continue
 						}

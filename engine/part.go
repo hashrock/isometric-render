@@ -48,7 +48,7 @@ func (b *BlockType) PartMask(i int) (mask uint8, prefix uint16) {
 }
 
 // UpdatePart recomputes a part after its sub-voxels changed.
-func (w *World) UpdatePart(id uint8) {
+func (w *World) UpdatePart(id ID) {
 	if bt := w.Block(id); bt != nil && bt.IsPart() {
 		bt.prepPart()
 	}
@@ -61,13 +61,13 @@ func (w *World) Opaque(x, y, z int) bool {
 }
 
 // FineGet returns the material at fine coordinates (Sub per block).
-func (w *World) FineGet(fx, fy, fz int) uint8 {
+func (w *World) FineGet(fx, fy, fz int) ID {
 	x, y, z := floorDiv(fx, Sub), floorDiv(fy, Sub), floorDiv(fz, Sub)
 	v := w.Get(x, y, z)
 	if v == 0 || int(v) >= len(w.Palette) || !w.Palette[v].IsPart() {
 		return v
 	}
-	return w.Palette[v].Part[SubIndex(fx-x*Sub, fy-y*Sub, fz-z*Sub)]
+	return ID(w.Palette[v].Part[SubIndex(fx-x*Sub, fy-y*Sub, fz-z*Sub)])
 }
 
 func floorDiv(a, b int) int {
@@ -89,9 +89,9 @@ type Hit struct {
 	// belongs to (its own if that face shows, else the nearest one that
 	// does), and VFace the voxel's own face.
 	Face, VFace int
-	ID          uint8 // the material hit
-	K           int   // frame of an animated part
-	Relief      bool  // a voxel of a block with relief (Sub, VFace) rather than of a part
+	ID          ID   // the material hit
+	K           int  // frame of an animated part
+	Relief      bool // a voxel of a block with relief (Sub, VFace) rather than of a part
 }
 
 // Trace walks the grid from o along unit d up to maxT, into parts, and
@@ -248,10 +248,10 @@ func (w *World) traceFine(b *BlockType, o, d Vec3, tc float64, face, cx, cy, cz 
 		i := SubIndex(x, y, z)
 		if part {
 			if m := b.Part[i]; m != 0 {
-				return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: m}
+				return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: ID(m)}
 			}
 		} else if b.SolidAt(cx*Sub+x, cy*Sub+y, cz*Sub+z, open) {
-			return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: uint8(b.id)}
+			return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: ID(b.id)}
 		}
 		if tMaxX < tMaxY && tMaxX < tMaxZ {
 			x += stepX
@@ -318,17 +318,17 @@ func TexUVAt(base Vec3, f int, p Vec3) (float64, float64) {
 }
 
 // Material returns the palette index whose look a face has.
-func (w *World) Material(fr FaceRef) uint8 {
+func (w *World) Material(fr FaceRef) ID {
 	v := w.Get(int(fr.X), int(fr.Y), int(fr.Z))
 	if fr.S == 0 || int(v) >= len(w.Palette) || !w.Palette[v].IsPart() {
 		return v
 	}
-	return w.Palette[w.FrameOf(v, int(fr.K))].Part[fr.S-1]
+	return ID(w.Palette[w.FrameOf(v, int(fr.K))].Part[fr.S-1])
 }
 
 // NewPart adds a part filled with material m (0 for empty) and returns its
 // index, or 0 when the palette is full.
-func (w *World) NewPart(name string, m uint8) uint8 {
+func (w *World) NewPart(name string, m ID) ID {
 	if len(w.Palette) >= MaxPalette {
 		return 0
 	}
@@ -337,7 +337,7 @@ func (w *World) NewPart(name string, m uint8) uint8 {
 	for i := range part {
 		// keep the material's relief, as seen with every face showing
 		if x, y, z := SubCoords(i); mb == nil || mb.SolidAt(x, y, z, 0x3f) {
-			part[i] = m
+			part[i] = uint8(m)
 		}
 	}
 	bt := BlockType{Name: name, Color: "#888888", Part: part}
@@ -348,7 +348,7 @@ func (w *World) NewPart(name string, m uint8) uint8 {
 	i := len(w.Palette) - 1
 	w.Palette[i].build(i)
 	w.Palette[i].prepPart()
-	return uint8(i)
+	return ID(i)
 }
 
 // MaxPalette is how many entries a palette holds, parts included.
@@ -370,7 +370,7 @@ func (w *World) subHidden(fr FaceRef) bool {
 
 // FrameOf returns the entry of frame k of the animated part v (v itself
 // when it does not animate).
-func (w *World) FrameOf(v uint8, k int) uint8 {
+func (w *World) FrameOf(v ID, k int) ID {
 	if int(v) >= len(w.Palette) {
 		return v
 	}
@@ -382,11 +382,11 @@ func (w *World) FrameOf(v uint8, k int) uint8 {
 	if id <= 0 || id >= len(w.Palette) {
 		return v
 	}
-	return uint8(id)
+	return ID(id)
 }
 
 // FrameAt returns which frame of entry v shows at time t (seconds).
-func (w *World) FrameAt(v uint8, t float64) int {
+func (w *World) FrameAt(v ID, t float64) int {
 	if int(v) >= len(w.Palette) {
 		return 0
 	}
@@ -417,7 +417,7 @@ func (fr FaceRef) UVAt(p Vec3) (float64, float64) {
 
 // FrameFaceOffset returns, for a frame entry of an animated part, how many
 // lightmap faces the frames before it hold in a cell (0 for others).
-func (w *World) FrameFaceOffset(v uint8) int {
+func (w *World) FrameFaceOffset(v ID) int {
 	b := w.Block(v)
 	if b == nil || b.Frames <= 1 {
 		return 0

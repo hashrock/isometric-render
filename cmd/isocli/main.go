@@ -148,13 +148,13 @@ func cmdInfo(args []string) error {
 	}
 	w := s.World
 	fmt.Printf("size %d×%d×%d, %d blocks, %d lights, %d sprites, %d entities\n", w.W, w.D, w.H, w.Count(), len(s.Lights), len(s.Defs), len(s.Entities))
-	counts := map[uint8]int{}
+	counts := map[engine.ID]int{}
 	for _, v := range w.Vox {
 		counts[v]++
 	}
 	for i, b := range w.Palette {
-		if i > 0 && counts[uint8(i)] > 0 {
-			fmt.Printf("  %2d %-8s %d\n", i, b.Name, counts[uint8(i)])
+		if i > 0 && counts[engine.ID(i)] > 0 {
+			fmt.Printf("  %2d %-8s %d\n", i, b.Name, counts[engine.ID(i)])
 		}
 	}
 	for _, e := range s.Entities {
@@ -316,13 +316,13 @@ func cmdSheet(args []string) error {
 	return writePNG(*out, sheet)
 }
 
-func blockIndex(s *engine.Scene, name string) (uint8, error) {
+func blockIndex(s *engine.Scene, name string) (engine.ID, error) {
 	if n, err := strconv.Atoi(name); err == nil {
-		return uint8(n), nil
+		return engine.ID(n), nil
 	}
 	for i, b := range s.World.Palette {
 		if b.Name == name {
-			return uint8(i), nil
+			return engine.ID(i), nil
 		}
 	}
 	return 0, fmt.Errorf("unknown block %q", name)

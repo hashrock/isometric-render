@@ -57,8 +57,8 @@ func Thumbnail(w *World, px int) *image.RGBA {
 }
 
 // PartWorld returns a one-cell world holding entry id of pal.
-func PartWorld(pal []BlockType, id uint8) *World {
-	w := &World{W: 1, D: 1, H: 1, Vox: []uint8{id}, Palette: pal}
+func PartWorld(pal []BlockType, id ID) *World {
+	w := &World{W: 1, D: 1, H: 1, Vox: []ID{id}, Palette: pal}
 	return w
 }
 
@@ -68,7 +68,7 @@ func (s *Scene) PrefabWorld(name string) *World {
 	if p == nil {
 		return PartWorld(s.World.Palette, 0)
 	}
-	t := &Scene{World: &World{W: p.Size[0], D: p.Size[1], H: p.Size[2], Vox: make([]uint8, p.Size[0]*p.Size[1]*p.Size[2]), Palette: s.World.Palette},
+	t := &Scene{World: &World{W: p.Size[0], D: p.Size[1], H: p.Size[2], Vox: make([]ID, p.Size[0]*p.Size[1]*p.Size[2]), Palette: s.World.Palette},
 		Prefabs: s.Prefabs, Instances: []Instance{{Prefab: name}}}
 	w, _ := t.Build()
 	return w

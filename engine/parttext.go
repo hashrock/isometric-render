@@ -108,7 +108,7 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 				}
 				id := uint8(0)
 				if m != "air" {
-					for i := 1; i < len(pal); i++ {
+					for i := 1; i < min(len(pal), 256); i++ {
 						if pal[i].Name == m && !pal[i].IsPart() {
 							id = uint8(i)
 						}
@@ -193,7 +193,7 @@ func (w *World) AddPart(d PartDef) error {
 
 // PartText writes part id of the palette as text, its legend made of the
 // first letters of its materials, with every frame of an animated part.
-func (w *World) PartText(id uint8) string {
+func (w *World) PartText(id ID) string {
 	b := w.Block(id)
 	if b == nil || !b.IsPart() {
 		return ""

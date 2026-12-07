@@ -5,6 +5,7 @@ import (
 	"image/gif"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -37,7 +38,7 @@ func TestSceneRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(l.World.Vox) != string(s.World.Vox) || len(l.Entities) != len(s.Entities) || len(l.Lights) != len(s.Lights) {
+	if !slices.Equal(l.World.Vox, s.World.Vox) || len(l.Entities) != len(s.Entities) || len(l.Lights) != len(s.Lights) {
 		t.Fatal("scene changed on a round trip")
 	}
 	sp, errs := l.Sprites()
@@ -133,7 +134,7 @@ func TestPartSlab(t *testing.T) {
 	pb := w.Palette[slab].Part
 	for i := range pb {
 		if _, _, sz := SubCoords(i); sz < Sub/2 {
-			pb[i] = BPlanks
+			pb[i] = uint8(BPlanks)
 		}
 	}
 	w.UpdatePart(slab)
@@ -257,7 +258,7 @@ kkkk
 	if id == 0 || w.Named("lantern@e") == 0 {
 		t.Fatal("the part or its turns are missing")
 	}
-	if got := w.Palette[id].Part[SubIndex(2, 0, 4)]; got != w.Named("bulb") {
+	if got := w.Palette[id].Part[SubIndex(2, 0, 4)]; ID(got) != w.Named("bulb") {
 		t.Fatalf("sub-voxel 1,0,2 is %d", got)
 	}
 	// written back and read again, it is the same part
@@ -270,9 +271,9 @@ kkkk
 	}
 	// adding it again changes it in place, so placed copies follow
 	n := len(w.Palette)
-	d.Sub[0] = BStone
+	d.Sub[0] = uint8(BStone)
 	w.AddPart(d)
-	if len(w.Palette) != n || w.Palette[id].Part[0] != BStone {
+	if len(w.Palette) != n || ID(w.Palette[id].Part[0]) != BStone {
 		t.Fatal("re-adding the part did not update it in place")
 	}
 }

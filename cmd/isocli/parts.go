@@ -40,7 +40,7 @@ func cmdParts(args []string) error {
 	var items []item
 	for i, b := range sc.World.Palette {
 		if base, r := engine.SplitTurn(b.Name); b.IsPart() && r == 0 && b.Frame == 0 && (*only == "" || *only == base) {
-			items = append(items, item{b.Name, ui.NewBitmap(engine.Thumbnail(engine.PartWorld(sc.World.Palette, uint8(i)), size))})
+			items = append(items, item{b.Name, ui.NewBitmap(engine.Thumbnail(engine.PartWorld(sc.World.Palette, engine.ID(i)), size))})
 		}
 	}
 	for _, p := range sc.Prefabs {

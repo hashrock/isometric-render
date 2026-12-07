@@ -14,7 +14,7 @@ import (
 type Prefab struct {
 	Name     string     `json:"name"`
 	Size     [3]int     `json:"size"`
-	Vox      []uint8    `json:"vox"` // x fastest, then y, then z
+	Vox      Cells      `json:"vox"` // x fastest, then y, then z
 	Children []Instance `json:"children,omitempty"`
 	Tags     string     `json:"tags,omitempty"`
 }
@@ -29,7 +29,7 @@ type Instance struct {
 
 // NewPrefab returns an empty prefab.
 func NewPrefab(name string, w, d, h int) *Prefab {
-	return &Prefab{Name: name, Size: [3]int{w, d, h}, Vox: make([]uint8, w*d*h)}
+	return &Prefab{Name: name, Size: [3]int{w, d, h}, Vox: make(Cells, w*d*h)}
 }
 
 func (p *Prefab) in(x, y, z int) bool {
@@ -37,7 +37,7 @@ func (p *Prefab) in(x, y, z int) bool {
 }
 
 // Get returns a cell of the prefab's own blocks.
-func (p *Prefab) Get(x, y, z int) uint8 {
+func (p *Prefab) Get(x, y, z int) ID {
 	if !p.in(x, y, z) {
 		return 0
 	}
@@ -45,14 +45,14 @@ func (p *Prefab) Get(x, y, z int) uint8 {
 }
 
 // Set changes a cell of the prefab's own blocks.
-func (p *Prefab) Set(x, y, z int, v uint8) {
+func (p *Prefab) Set(x, y, z int, v ID) {
 	if p.in(x, y, z) {
 		p.Vox[(z*p.Size[1]+y)*p.Size[0]+x] = v
 	}
 }
 
 // Fill sets a box of cells (corners inclusive).
-func (p *Prefab) Fill(x0, y0, z0, x1, y1, z1 int, v uint8) {
+func (p *Prefab) Fill(x0, y0, z0, x1, y1, z1 int, v ID) {
 	for z := min(z0, z1); z <= max(z0, z1); z++ {
 		for y := min(y0, y1); y <= max(y0, y1); y++ {
 			for x := min(x0, x1); x <= max(x0, x1); x++ {
@@ -122,20 +122,20 @@ func SplitTurn(name string) (string, int) {
 // turner maps palette entries to their variants turned by quarter turns.
 type turner struct {
 	pal   []BlockType
-	names map[string]uint8
+	names map[string]ID
 }
 
 func newTurner(pal []BlockType) *turner {
-	t := &turner{pal: pal, names: map[string]uint8{}}
+	t := &turner{pal: pal, names: map[string]ID{}}
 	for i, b := range pal {
 		if b.IsPart() {
-			t.names[b.Name] = uint8(i)
+			t.names[b.Name] = ID(i)
 		}
 	}
 	return t
 }
 
-func (t *turner) turn(v uint8, rot int) uint8 {
+func (t *turner) turn(v ID, rot int) ID {
 	rot = (rot%4 + 4) % 4
 	if rot == 0 || int(v) >= len(t.pal) || !t.pal[v].IsPart() {
 		return v
@@ -152,7 +152,7 @@ func (t *turner) turn(v uint8, rot int) uint8 {
 // that placed it, or -1.
 func (s *Scene) Build() (*World, []int32) {
 	base := s.World
-	w := &World{W: base.W, D: base.D, H: base.H, Vox: append([]uint8(nil), base.Vox...), Palette: base.Palette}
+	w := &World{W: base.W, D: base.D, H: base.H, Vox: append([]ID(nil), base.Vox...), Palette: base.Palette}
 	owner := make([]int32, len(w.Vox))
 	for i := range owner {
 		owner[i] = -1
@@ -215,15 +215,15 @@ func (s *Scene) InstanceCell(i int, x, y, z int) (px, py, pz int, ok bool) {
 
 // UnturnPart maps a part seen in instance i back to the variant the prefab
 // stores (the inverse of the turn Build applied).
-func (s *Scene) UnturnPart(i int, v uint8) uint8 {
+func (s *Scene) UnturnPart(i int, v ID) ID {
 	return newTurner(s.World.Palette).turn(v, -s.Instances[i].Rot)
 }
 
 // Named returns the palette index of the entry named name, or 0.
-func (w *World) Named(name string) uint8 {
+func (w *World) Named(name string) ID {
 	for i := 1; i < len(w.Palette); i++ {
 		if w.Palette[i].Name == name {
-			return uint8(i)
+			return ID(i)
 		}
 	}
 	return 0
@@ -243,4 +243,4 @@ func TurnPart(src []uint8) []uint8 {
 
 // Turned returns the variant of entry v turned rot quarter turns (v itself
 // for blocks and parts without variants).
-func (w *World) Turned(v uint8, rot int) uint8 { return newTurner(w.Palette).turn(v, rot) }
+func (w *World) Turned(v ID, rot int) ID { return newTurner(w.Palette).turn(v, rot) }

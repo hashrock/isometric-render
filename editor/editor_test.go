@@ -387,7 +387,7 @@ func TestCarvePart(t *testing.T) {
 	r.click(engine.V(8.4, 8.4, 1+7.0/engine.Sub), 0)
 	planks := 0
 	for _, m := range bt.Part {
-		if m == engine.BPlanks {
+		if engine.ID(m) == engine.BPlanks {
 			planks++
 		}
 	}
