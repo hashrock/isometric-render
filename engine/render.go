@@ -56,6 +56,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 			dmin, dmax = min(dmin, d), max(dmax, d)
 		}
 	}
+	g := newGlossEnv(&env, &view)
 	parallelRows(ih, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			bg := bgTop.Lerp(bgBot, float64(y)/float64(ih))
@@ -75,7 +76,11 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 				if bt.Emissive() {
 					c = alb.Mul(bt.Emit)
 				} else {
-					c = alb.Hadamard(lm.Sample(w, bx, by, bz, f, u, v))
+					light := lm.Sample(w, bx, by, bz, f, u, v)
+					c = alb.Hadamard(light)
+					if bt.Gloss > 0 && f == FacePZ {
+						c = c.Mul(1 - 0.4*bt.Gloss).Add(gloss(&g, light, u, v, bx, by).Mul(bt.Gloss * 0.6))
+					}
 				}
 				if o.Grid > 0 && f == FacePZ {
 					e := min(u, v, 1-u, 1-v)
@@ -323,4 +328,37 @@ func (f *Frame) Pick(x, y int) (FaceRef, bool) {
 		return FaceRef{}, false
 	}
 	return f.LM.Faces[i], true
+}
+
+// glossEnv is what a glossy top face reflects: the sky above the viewer's
+// line of sight and a glint of the sun.
+type glossEnv struct {
+	sky, sun Vec3
+	glintDir Vec3
+	sunLum   float64
+}
+
+func newGlossEnv(env *Env, v *View) glossEnv {
+	sunDir := env.SunDir()
+	g := glossEnv{
+		sky: Hex(env.HorizonColor).Lerp(Hex(env.SkyColor), 0.6).Mul(env.SkyIntensity * 1.1),
+		sun: Hex(env.SunColor).Mul(env.SunIntensity),
+	}
+	// half vector between the sun and the viewer, for a Blinn glint
+	g.glintDir = sunDir.Add(v.D).Norm()
+	g.sunLum = max(env.SunIntensity*max(sunDir.Z, 0), 1e-3)
+	return g
+}
+
+// gloss returns the reflected light at a glossy top face: sky, plus a sun
+// glint where the face is sunlit (judged from its baked light), rippled.
+func gloss(g *glossEnv, light Vec3, u, v float64, bx, by int) Vec3 {
+	// a gentle ripple tilts the normal per texel
+	tx, ty := int(u*TexSize), int(v*TexSize)
+	nx := (hashf(bx*TexSize+tx, by*TexSize+ty, 7) - 0.5) * 0.12
+	ny := (hashf(bx*TexSize+tx, by*TexSize+ty, 9) - 0.5) * 0.12
+	n := Vec3{nx, ny, 1}.Norm()
+	lit := clamp01((light.X + light.Y + light.Z) / 3 / g.sunLum)
+	spec := math.Pow(max(n.Dot(g.glintDir), 0), 400) * 2.5 * lit
+	return g.sky.Mul(0.4 + 0.6*lit).Add(g.sun.Mul(spec))
 }

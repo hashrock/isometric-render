@@ -14,6 +14,7 @@ type BlockType struct {
 	Noise   float64 `json:"noise,omitempty"`   // per-texel brightness variation, 0..1
 	Emit    float64 `json:"emit,omitempty"`    // emissive strength (HDR); >0 makes a light
 	Radius  float64 `json:"radius,omitempty"`  // light radius of an emissive block, in blocks
+	Gloss   float64 `json:"gloss,omitempty"`   // sky reflection and sun glint on the top face, 0..1
 
 	tex       [3][TexSize * TexSize]Vec3 // top, side, bottom; linear
 	emitColor Vec3
@@ -38,7 +39,7 @@ func DefaultPalette() []BlockType {
 		{Name: "planks", Color: "#c39561", Pattern: "planks", Noise: 0.06},
 		{Name: "leaves", Color: "#4e9c4a", Pattern: "leaves", Noise: 0.25},
 		{Name: "brick", Color: "#b4573f", Pattern: "brick", Noise: 0.06},
-		{Name: "water", Color: "#3a7fc4", Pattern: "water", Noise: 0.05},
+		{Name: "water", Color: "#2f6fb8", Pattern: "water", Noise: 0.05, Gloss: 0.55},
 		{Name: "snow", Color: "#f1f4f8", Pattern: "plain", Noise: 0.03},
 		{Name: "lamp", Color: "#ffc874", Pattern: "lamp", Emit: 5, Radius: 9},
 		{Name: "crystal", Color: "#74e4ff", Pattern: "lamp", Emit: 4, Radius: 7},
