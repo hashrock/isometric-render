@@ -281,3 +281,17 @@ func (w *World) subHidden(fr FaceRef) bool {
 	st := FaceStep[fr.F]
 	return w.FineGet(int(fr.X)*Sub+sx+st[0], int(fr.Y)*Sub+sy+st[1], int(fr.Z)*Sub+sz+st[2]) != 0
 }
+
+// UVAt returns the uv of the face at world point p (on or near it), the
+// inverse of Point.
+func (fr FaceRef) UVAt(p Vec3) (float64, float64) {
+	fm := faceFrame[fr.F]
+	o := Vec3{float64(fr.X), float64(fr.Y), float64(fr.Z)}
+	q := p.Sub(o)
+	if fr.S > 0 {
+		sx, sy, sz := SubCoords(int(fr.S) - 1)
+		q = q.Mul(Sub).Sub(Vec3{float64(sx), float64(sy), float64(sz)})
+	}
+	q = q.Sub(fm[0])
+	return clamp01(q.Dot(fm[1])), clamp01(q.Dot(fm[2]))
+}

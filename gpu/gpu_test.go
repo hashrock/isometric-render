@@ -49,8 +49,6 @@ func TestMatchesCPU(t *testing.T) {
 		cpu := fr.Img
 		sp, _ := sc.Sprites()
 		engine.Composite(cpu, fr, L, sc.Entities, sp, 0)
-		var empty engine.Lighter
-		_ = empty
 		got := shade(sc, lm, L, w, h)
 		if got.Bounds().Dx() != w {
 			t.Fatalf("shader image %v", got.Bounds())

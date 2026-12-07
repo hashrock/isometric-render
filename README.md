@@ -78,6 +78,7 @@ go tool mygo dev         # ライブリロード
 | Enter | ポインタの下の部品・組み部品の中に入って編集する（普通のブロックなら、それを部品にして削れるようにする）。Esc で戻る |
 | スポイト（I）でドラッグ | 囲んだ範囲を組み部品にする（高さは地面より上を自動で含める） |
 | ⌘Z / ⇧⌘Z / ⌘S / ⌘O | 元に戻す / やり直す / 保存 / 開く |
+| Export… | 今のカメラと照明のまま PNG に書き出す。サイズ（1× / 2× / 4K）と光の品質（下書き / 高 / 最高）を選べる。書き出しはバックグラウンドで進み、ボタンに進み具合が出る |
 
 左パネルのパレットは「ブロック / 部品 / 組み部品」のタブに分かれています。部品はアイコンで表示し、向き違いは R で選ぶので一覧には出しません。組み部品を選ぶとペンでその場に置け、右クリックで取り除けます。「New」メニューからサンプルシーンを開けます。
 
@@ -85,13 +86,15 @@ PNG や GIF をビューポートにドロップすると、スプライトと�
 
 ライトは 2 系統あります。`lamp` や `crystal` のブロックは、置くとそれ自体が光源になります。ライトツール（L）では、色と強さを選んで点光源を吊るせます。右パネルでは時間帯のプリセット（昼・夕方・夜・曇り）、太陽の向きと高さ、露出を変えられます。
 
+光の品質は 3 段階です。下書き（draft）と高（high）はエディタで使い、最高（ultra）は書き出し用です。最高では 1 面あたりの光の点を 7×7 に増やし、光線も増やします。さらに、反射光を見積もりではなく、1 回目のベイク結果を読んで 2 回分計算します（夜のビル街で約 4 秒）。
+
 ライティングは 2 段階で更新します。編集した直後はドラフト品質で数 ms で焼き直し、操作が止まってから高品質で焼き直します。ベイクと描画はどちらもバックグラウンドで動きます。
 
 ## CLI（自己検証用）
 
 ```sh
 go run ./cmd/isocli new -o scene.json            # デモ島（-preset flat|empty、-size 64）
-go run ./cmd/isocli render scene.json -o out.png  # -env night -angle 90 -zoom 40 -ssaa 2
+go run ./cmd/isocli render scene.json -o out.png  # -q draft|high|ultra -env night -angle 90 -zoom 40 -ssaa 2
 go run ./cmd/isocli sheet scene.json -o sheet.png # 4 方向 × 昼・夕・夜の一覧画像
 go run ./cmd/isocli set scene.json 3 4 5 brick    # fill / light / entity / env もある
 go run ./cmd/isocli pick scene.json 640 400       # そのピクセルにある面

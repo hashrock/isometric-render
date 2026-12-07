@@ -73,12 +73,31 @@ type Quality struct {
 	SunRays  int
 	LampRays int
 	SkyDist  float64
+	// Bounces is how often light bounces: below 2 the bounce is an
+	// estimate (sun and sky on the albedo of what a sky ray hits); from 2
+	// the bake runs again, reading the light of the first one.
+	Bounces int
 }
 
 var (
 	QualityDraft = Quality{Lattice: 2, SkyRays: 12, SunRays: 2, LampRays: 1, SkyDist: 12}
 	QualityHigh  = Quality{Lattice: 4, SkyRays: 40, SunRays: 8, LampRays: 4, SkyDist: 24}
+	// QualityUltra is for pictures to keep: a finer lattice, more rays and
+	// two real bounces. It takes seconds, not milliseconds.
+	QualityUltra = Quality{Lattice: 6, SkyRays: 64, SunRays: 12, LampRays: 6, SkyDist: 32, Bounces: 2}
 )
+
+// QualityNamed returns the quality called draft, high or ultra (high for
+// anything else).
+func QualityNamed(name string) Quality {
+	switch name {
+	case "draft":
+		return QualityDraft
+	case "ultra":
+		return QualityUltra
+	}
+	return QualityHigh
+}
 
 // Lightmap holds the baked irradiance at a lattice of points on every
 // exposed face: (N+1)×(N+1) linear RGB values per face, interpolated
@@ -162,6 +181,18 @@ type Lighter struct {
 	lampOffs                          []Vec3
 	bounceLight                       Vec3
 	albedo                            []Vec3
+	prev                              *Lightmap // the first bounce, while baking the second
+	bounceK                           float64
+	done, total                       atomic.Int64
+}
+
+// Progress returns how much of the bake is done, 0 to 1.
+func (L *Lighter) Progress() float64 {
+	t := L.total.Load()
+	if t == 0 {
+		return 0
+	}
+	return min(float64(L.done.Load())/float64(t), 1)
 }
 
 // NewLighter prepares the lighting of w. User lights are copied.
@@ -256,6 +287,7 @@ func NewLighter(w *World, env Env, lights []PointLight, q Quality) *Lighter {
 	}
 	// what lit surfaces roughly reflect: half the sun, plus the sky
 	L.bounceLight = L.sunCol.Mul(max(L.sun.Z, 0) * 0.5).Add(L.sky.Mul(0.6)).Mul(env.Bounce)
+	L.bounceK = min(max(env.Bounce/0.55, 0), 1.2)
 	L.albedo = make([]Vec3, len(w.Palette))
 	for i := range w.Palette {
 		L.albedo[i] = w.Palette[i].AvgAlbedo()
@@ -277,6 +309,17 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 		for _, sd := range L.skyDirs {
 			d := t.Mul(sd.X).Add(b.Mul(sd.Y)).Add(n.Mul(sd.Z))
 			h := w.Trace(p, d, L.Q.SkyDist, noSkip)
+			if h.Hit && L.prev != nil {
+				// light the hit face really has, from the bake before
+				if b := &w.Palette[h.ID]; !b.Emissive() {
+					fr := h.Ref()
+					if fi := L.prev.FaceIndex(w, fr); fi >= 0 {
+						u, v := fr.UVAt(p.Add(d.Mul(h.T)))
+						sky = sky.Add(L.albedo[h.ID].Hadamard(L.prev.SampleFace(fi, u, v)).Mul(L.bounceK))
+					}
+				}
+				continue
+			}
 			if h.Hit {
 				v := h.ID
 				k := 0.55
@@ -347,7 +390,16 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 // Bake computes the lightmap of every exposed face, in parallel.
 func (L *Lighter) Bake() *Lightmap {
 	lm := L.Bake0()
+	passes := max(L.Q.Bounces, 1)
+	L.done.Store(0)
+	L.total.Store(int64(len(lm.Faces) * passes))
 	L.bakeFaces(lm, nil)
+	for range passes - 1 {
+		L.prev = lm
+		next := L.Bake0()
+		L.bakeFaces(next, nil)
+		lm = next
+	}
 	return lm
 }
 
@@ -447,6 +499,7 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 				if start >= n {
 					return
 				}
+				L.done.Add(int64(min(start+chunk, n) - start))
 				for k := start; k < min(start+chunk, n); k++ {
 					fi := k
 					if list != nil {

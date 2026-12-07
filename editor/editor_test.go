@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -487,4 +488,35 @@ func TestTurnedParts(t *testing.T) {
 	r.e.palTab.Set(1)
 	r.steps(2)
 	r.shot("parts-tab")
+}
+
+// TestExport writes the view as a PNG at twice its size.
+func TestExport(t *testing.T) {
+	r := newRig(t, flat())
+	p := filepath.Join(t.TempDir(), "shot.png")
+	r.e.Export(p, 1, 0)
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h := r.e.exportSize(1); img.Bounds().Dx() != w || img.Bounds().Dy() != h || w != 2*r.e.viewPx[0] {
+		t.Fatalf("exported %v, want %d×%d", img.Bounds(), w, h)
+	}
+	if r.e.exporting.Peek() != -1 {
+		t.Fatal("export still shows progress")
+	}
+	// the export panel opens from the toolbar
+	if err := r.tt.Click("Export…"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	r.shot("export-panel")
+	if _, ok := r.tt.Find("Export quality"); !ok {
+		t.Fatal("the export panel did not open")
+	}
 }

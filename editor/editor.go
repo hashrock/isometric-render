@@ -59,6 +59,12 @@ type Editor struct {
 	icons      icons
 	iconVer    int
 
+	// export
+	exportOpen *ui.Signal[bool]
+	expSize    *ui.Signal[int]
+	expQ       *ui.Signal[int]
+	exporting  *ui.Signal[float64] // progress 0..1, -1 when idle
+
 	gpu       gpu.Renderer
 	gpuOn     *ui.Signal[bool]
 	usingGPU  bool
@@ -219,6 +225,10 @@ func New(s *engine.Scene, path string) *Editor {
 	e.stamp = ui.NewSignal("")
 	e.palTab = ui.NewSignal(0)
 	e.paletteVer = ui.NewSignal(0)
+	e.exportOpen = ui.NewSignal(false)
+	e.expSize = ui.NewSignal(1)
+	e.expQ = ui.NewSignal(1)
+	e.exporting = ui.NewSignal(-1.0)
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}

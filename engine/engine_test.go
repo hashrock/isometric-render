@@ -274,3 +274,33 @@ kkkk
 		t.Fatal("re-adding the part did not update it in place")
 	}
 }
+
+func TestUVAtInvertsPoint(t *testing.T) {
+	for _, fr := range []FaceRef{{X: 2, Y: 3, Z: 1, F: FacePX}, {X: 2, Y: 3, Z: 1, F: FaceNY, S: 23}, {X: 0, Y: 1, Z: 2, F: FacePZ, S: 64}, {X: 1, Y: 1, Z: 1, F: FaceNZ}} {
+		for _, uv := range [][2]float64{{0.2, 0.7}, {0.9, 0.1}} {
+			u, v := fr.UVAt(fr.Point(uv[0], uv[1]))
+			if math.Abs(u-uv[0]) > 1e-9 || math.Abs(v-uv[1]) > 1e-9 {
+				t.Fatalf("%+v: %v -> %v,%v", fr, uv, u, v)
+			}
+		}
+	}
+}
+
+// TestTwoBounces: a white wall beside a red floor picks up red from the
+// floor's real light on the second bounce, and the progress reaches 1.
+func TestTwoBounces(t *testing.T) {
+	w := NewWorld(10, 10, 6)
+	w.Fill(0, 0, 0, 9, 9, 0, w.Named("red"))
+	w.Fill(5, 0, 1, 5, 9, 4, BWhite)
+	q := QualityDraft
+	q.Bounces = 2
+	L := NewLighter(w, EnvPreset("day"), nil, q)
+	lm := L.Bake()
+	if L.Progress() != 1 {
+		t.Fatalf("progress %v", L.Progress())
+	}
+	c := lm.SampleFace(lm.FaceIndex(w, FaceRef{X: 5, Y: 5, Z: 1, F: FaceNX}), 0.5, 0.9)
+	if !(c.X > c.Y*1.05) {
+		t.Fatalf("the wall's foot is not reddened by the floor: %v", c)
+	}
+}

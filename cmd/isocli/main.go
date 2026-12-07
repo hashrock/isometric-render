@@ -22,7 +22,7 @@ const usage = `isocli — isometric voxel engine CLI
 
   new      -o scene.json [-preset demo|room|town|city|flat|empty] [-size 32]
   info     scene.json
-  render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q high|draft -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4]
+  render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q draft|high|ultra -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4]
   sheet    scene.json -o out.png   four camera angles × (day, sunset, night) in one image
   set      scene.json x y z block       (block: name or index, a part turned as chair@e; air removes)
   fill     scene.json x0 y0 z0 x1 y1 z1 block
@@ -171,18 +171,13 @@ type renderFlags struct {
 func addRenderFlags(fs *flag.FlagSet) renderFlags {
 	return renderFlags{
 		w: fs.Int("w", 1280, "width"), h: fs.Int("h", 800, "height"), ssaa: fs.Int("ssaa", 2, "supersampling"),
-		q: fs.String("q", "high", "high|draft"), env: fs.String("env", "", "lighting preset"),
+		q: fs.String("q", "high", "draft|high|ultra"), env: fs.String("env", "", "lighting preset"),
 		angle: fs.Float64("angle", -1, "camera angle (deg)"), zoom: fs.Float64("zoom", 0, "zoom"),
 		t: fs.Float64("t", 0, "animation time"), ol: fs.Float64("outline", 0.35, "outline strength"),
 	}
 }
 
-func quality(q string) engine.Quality {
-	if q == "draft" {
-		return engine.QualityDraft
-	}
-	return engine.QualityHigh
-}
+func quality(q string) engine.Quality { return engine.QualityNamed(q) }
 
 // renderScene bakes and renders s, with sprites, reporting timings.
 func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *engine.Frame, error) {

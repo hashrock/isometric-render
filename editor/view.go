@@ -78,6 +78,7 @@ func (e *Editor) toolbar() {
 		}).Label("New")
 		ui.Button("Open…").OnClick(func() { e.open() })
 		ui.Button("Save").OnClick(func() { e.saveOrAsk() })
+		e.exportButton()
 		ui.Button("Undo").OnClick(func() { e.Undo() })
 		ui.Button("Redo").OnClick(func() { e.Redo() })
 		ui.PrimaryButton(func() string {
