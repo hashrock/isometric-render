@@ -35,7 +35,46 @@ func noise2(x, y float64, seed int) float64 {
 
 // DemoScene builds a small diorama: an island with hills, a pond, trees,
 // a cottage with a lamp, a crystal cave mouth, a hero, a slime and a fire.
-func DemoScene(size int) *Scene { s := demoLegacy(size); s.Upgrade(); return s }
+func DemoScene(size int) *Scene {
+	s := demoLegacy(size)
+	s.Upgrade()
+	w := s.World
+	// halve the steps of the hills and of the roof
+	var raised []int
+	for range 4 { // taller cliffs take a few passes
+		r := w.SmoothSteps([]ID{BGrass, BSnow, BDirt, BStone}, func(v ID) (ID, ID) {
+			switch v {
+			case BGrass, BSnow:
+				return v, BDirt
+			}
+			return v, v
+		})
+		if len(r) == 0 {
+			break
+		}
+		raised = append(raised, r...)
+	}
+	w.SmoothSteps([]ID{BRoof}, func(v ID) (ID, ID) { return BRoof, BRoof })
+	// characters stand on the raised ground
+	up := map[int]bool{}
+	for _, c := range raised {
+		up[c] = true
+	}
+	for i := range s.Entities {
+		e := &s.Entities[i]
+		x, y := int(e.Pos.X), int(e.Pos.Y)
+		for up[x+y*w.W] && w.Solid(x, y, int(e.Pos.Z)) {
+			e.Pos.Z++
+		}
+	}
+	for i := range s.Lights {
+		l := &s.Lights[i]
+		if x, y := int(l.Pos.X), int(l.Pos.Y); up[x+y*w.W] {
+			l.Pos.Z = max(l.Pos.Z, float64(w.Height(x, y))+0.6)
+		}
+	}
+	return s
+}
 
 func demoLegacy(size int) *Scene {
 	if size <= 0 {
