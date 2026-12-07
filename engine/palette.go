@@ -32,6 +32,11 @@ type BlockType struct {
 	partFaces  int
 
 	tex       [3][TexSize * TexSize]Vec3 // top, side, bottom; linear
+	// relief (see voxel.go)
+	id                int // its index in the palette
+	relief            bool
+	recess            [3][TexSize]uint8
+	chip, bump, fluff float64
 	emitColor Vec3
 }
 
@@ -90,6 +95,8 @@ func (b *BlockType) build(seed int) {
 		top = Hex(b.Top)
 	}
 	b.emitColor = base.Mul(b.Emit)
+	b.id = seed
+	b.setRelief(seed)
 	for kind := range 3 {
 		for y := range TexSize {
 			for x := range TexSize {

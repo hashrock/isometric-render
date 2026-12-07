@@ -160,6 +160,24 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		img.Pix[o+1] = uint8(math.Round(bt.Gloss * 255))
 		img.Pix[o+3] = 255
 		if !bt.IsPart() {
+			// relief: how often voxels chip, drop on top, drop anywhere;
+			// whether there is any; the sunken texels, a byte per row
+			chip, bump, fluff, recess := bt.ReliefParams()
+			o3 := img.PixOffset(27, b*8)
+			img.Pix[o3], img.Pix[o3+1], img.Pix[o3+2], img.Pix[o3+3] = unit8(chip), unit8(bump), unit8(fluff), 255
+			if bt.Relief() {
+				img.Pix[o3+4] = 255
+			}
+			img.Pix[o3+7] = 255
+			for k := range 3 {
+				for y := range engine.TexSize {
+					i := k*engine.TexSize + y
+					img.Pix[img.PixOffset(32+i/3, b*8)+i%3] = recess[k][y]
+				}
+			}
+			for i := range 8 {
+				img.Pix[img.PixOffset(32+i, b*8)+3] = 255
+			}
 			continue
 		}
 		// animation: frames, fps×8, stride; this frame's face offset
@@ -347,3 +365,5 @@ func (r *Renderer) glows(u map[string]any, v *engine.View, k, S float64) {
 	}
 	u["NGlow"], u["GlowPos"], u["GlowCol"] = n, pos, col
 }
+
+func unit8(v float64) uint8 { return uint8(min(max(math.Round(v*255), 0), 255)) }

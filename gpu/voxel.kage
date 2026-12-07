@@ -128,11 +128,142 @@ func aces(x vec3) vec3 {
 	return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0, 1)
 }
 
-func albedo(id, kind int, u, v float) vec3 {
-	tx := min(floor(u*8), 7)
-	ty := min(floor(v*8), 7)
-	c := image3At(vec2(float(kind*8)+tx+0.5, float(id*8)+ty+0.5))
-	return srgbToLinear(c.rgb)
+
+// voxColor returns the color (linear) of the voxel at fine coordinates
+// fx, fy, fz made of id, as engine.BlockType.VoxelColor.
+func voxColor(id, fx, fy, fz int) vec3 {
+	lx := fx - (fx/8)*8
+	ly := fy - (fy/8)*8
+	lz := fz - (fz/8)*8
+	kt := voxTexel(lx, ly, lz)
+	c := image3At(vec2(float(kt.x*8+kt.y)+0.5, float(id*8+kt.z)+0.5))
+	h := whash(vec3(float(fx), float(fy), float(fz)))
+	return srgbToLinear(c.rgb) * (1 + 0.08*(h.y-0.5))
+}
+
+// voxTexel is engine.voxTexel: the texture (0 top, 1 side, 2 bottom) and
+// texel of the voxel at lx, ly, lz of a block.
+func voxTexel(lx, ly, lz int) ivec3 {
+	dt := 7 - lz
+	db := lz
+	dx := min(lx, 7-lx)
+	dy := min(ly, 7-ly)
+	if dt <= dx && dt <= dy && dt <= db {
+		return ivec3(0, lx, ly)
+	}
+	if dx <= dy && dx <= db {
+		return ivec3(1, ly, 7-lz)
+	}
+	if dy <= db {
+		return ivec3(1, lx, 7-lz)
+	}
+	return ivec3(2, lx, 7-ly)
+}
+
+// bit returns bit b of v.
+func bit(v, b int) int {
+	m := v
+	for i := 0; i < 8; i++ {
+		if i < b {
+			m = m / 2
+		}
+	}
+	return m - (m/2)*2
+}
+
+// hasRelief reports whether entry id loses voxels of its shell.
+func hasRelief(id int) bool {
+	return image3At(vec2(28.5, float(id*8)+0.5)).r > 0.5
+}
+
+// solidAt is engine.BlockType.SolidAt: whether the voxel at fine
+// coordinates of a block of id with showing faces open is there.
+func solidAt(id, fx, fy, fz, open int) bool {
+	lx := fx - (fx/8)*8
+	ly := fy - (fy/8)*8
+	lz := fz - (fz/8)*8
+	on := 0
+	shell := 0
+	if lx == 7 {
+		on += 1
+		shell++
+	} else if lx == 0 {
+		on += 2
+		shell++
+	}
+	if ly == 7 {
+		on += 4
+		shell++
+	} else if ly == 0 {
+		on += 8
+		shell++
+	}
+	if lz == 7 {
+		on += 16
+		shell++
+	} else if lz == 0 {
+		on += 32
+		shell++
+	}
+	any := false
+	for f := 0; f < 6; f++ {
+		if bit(on, f) == 1 && bit(open, f) == 1 {
+			any = true
+		}
+	}
+	if !any {
+		return true
+	}
+	kt := voxTexel(lx, ly, lz)
+	i := kt.x*8 + kt.z
+	t := image3At(vec2(float(32+i/3)+0.5, float(id*8)+0.5))
+	j := i - (i/3)*3
+	row := t.r
+	if j == 1 {
+		row = t.g
+	} else if j == 2 {
+		row = t.b
+	}
+	if bit(int(row*255+0.5), kt.y) == 1 {
+		return false
+	}
+	p := image3At(vec2(27.5, float(id*8)+0.5))
+	h := whash(vec3(float(fx), float(fy), float(fz)))
+	if h.x < p.b || (lz == 7 && h.x < p.g) || (shell >= 2 && h.x < p.r) {
+		return false
+	}
+	return true
+}
+
+// planeDist is how far lp (in a unit cell) lies inside the cell's face f.
+func planeDist(lp vec3, f int) float {
+	if f == 0 {
+		return 1 - lp.x
+	} else if f == 1 {
+		return lp.x
+	} else if f == 2 {
+		return 1 - lp.y
+	} else if f == 3 {
+		return lp.y
+	} else if f == 4 {
+		return 1 - lp.z
+	}
+	return lp.z
+}
+
+func faceNormal(f int) vec3 {
+	if f == 0 {
+		return vec3(1, 0, 0)
+	} else if f == 1 {
+		return vec3(-1, 0, 0)
+	} else if f == 2 {
+		return vec3(0, 1, 0)
+	} else if f == 3 {
+		return vec3(0, -1, 0)
+	} else if f == 4 {
+		return vec3(0, 0, 1)
+	}
+	return vec3(0, 0, -1)
 }
 
 // info returns emit, gloss and part (1) of a palette entry.
@@ -176,7 +307,10 @@ func subB(pid, s int) vec4 {
 // entered at ray time tc through face f0. It returns the sub-voxel hit
 // (-1 for none), the face it was entered through, the ray time past tc
 // and the material.
-func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3) vec4 {
+func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3, relief bool, open int) vec4 {
+	cx := int(corner.x) * 8
+	cy := int(corner.y) * 8
+	cz := int(corner.z) * 8
 	p := (o + d*tc - corner) * 8
 	ix := clamp(int(floor(p.x)), 0, 7)
 	iy := clamp(int(floor(p.y)), 0, 7)
@@ -212,7 +346,14 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3) vec4 {
 	f := f0
 	for i := 0; i < 24; i++ {
 		s := ix + iy*8 + iz*64
-		m := int(subA(pid, s).r*255 + 0.5)
+		m := 0
+		if relief {
+			if solidAt(pid, cx+ix, cy+iy, cz+iz, open) {
+				m = pid
+			}
+		} else {
+			m = int(subA(pid, s).r*255 + 0.5)
+		}
 		if m > 0 {
 			return vec4(float(s), float(f), ts/8, float(m))
 		}
@@ -374,6 +515,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	face := 0
 	sub := -1
 	subPart := 0
+	relief := false
 	cx := 0
 	cy := 0
 	cz := 0
@@ -472,7 +614,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			if v > 0 {
 				if info(v).z > 0.5 {
 					pv := frameOf(v)
-					r := subTrace(pv, o, d, tc, f, vec3(float(ix), float(iy), float(iz)))
+					r := subTrace(pv, o, d, tc, f, vec3(float(ix), float(iy), float(iz)), false, 0)
 					if r.x >= 0 {
 						hit = true
 						sub = int(r.x + 0.5)
@@ -483,6 +625,21 @@ func Fragment(dst vec4, pos vec2) vec4 {
 						cz = iz
 						hp = o + d*(tc+r.z)
 						subPart = pv
+						break
+					}
+				} else if hasRelief(v) {
+					open := int(voxel(ix, iy, iz).g*255 + 0.5)
+					r := subTrace(v, o, d, tc, f, vec3(float(ix), float(iy), float(iz)), true, open)
+					if r.x >= 0 {
+						hit = true
+						relief = true
+						sub = int(r.x + 0.5)
+						id = v
+						face = int(r.y + 0.5)
+						cx = ix
+						cy = iy
+						cz = iz
+						hp = o + d*(tc+r.z)
 						break
 					}
 				} else {
@@ -531,22 +688,38 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	if hit {
 		corner := vec3(float(cx), float(cy), float(cz))
 		lp := hp - corner
-		kind := 1
-		if face == 4 {
-			kind = 0
-		} else if face == 5 {
-			kind = 2
-		}
 		tuv := faceUV(lp, face)
 		u := tuv.x
 		v := tuv.y
 		blk := info(id)
-		alb := albedo(id, kind, u, v)
+		fine := floor((hp-faceNormal(face)*0.0001)*8)
+		if sub >= 0 {
+			fine = corner*8 + vec3(float(sub-(sub/8)*8), float((sub/8)-(sub/64)*8), float(sub/64))
+		}
+		alb := voxColor(id, int(fine.x), int(fine.y), int(fine.z))
 		if blk.x > 0 {
 			col = alb * blk.x
 		} else {
 			light := vec3(0)
-			if sub >= 0 {
+			if relief {
+				open := int(voxel(cx, cy, cz).g*255 + 0.5)
+				if bit(open, face) == 1 {
+					// the floor of a groove: as deep as it sinks, darker
+					light = lightAt(cx, cy, cz, face, u, v) * clamp(1-1.6*planeDist(lp, face), 0.55, 1)
+				} else {
+					// a groove's wall: the light of the nearest showing face
+					g := face
+					bd := 9.0
+					for k := 0; k < 6; k++ {
+						if bit(open, k) == 1 && planeDist(lp, k) < bd {
+							bd = planeDist(lp, k)
+							g = k
+						}
+					}
+					guv := faceUV(lp, g)
+					light = lightAt(cx, cy, cz, g, guv.x, guv.y) * 0.7
+				}
+			} else if sub >= 0 {
 				sc := vec3(float(sub-(sub/8)*8), float((sub/8)-(sub/64)*8), float(sub/64))
 				luv := faceUV(lp*8-sc, face)
 				ta := subA(subPart, sub)

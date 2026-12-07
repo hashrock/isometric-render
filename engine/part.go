@@ -83,15 +83,26 @@ type Hit struct {
 	Hit  bool
 	T    float64
 	Cell [3]int
-	Sub  int // sub-voxel of a part, or -1
-	Face int // face of the cell (or sub-voxel) the ray entered through
-	ID   uint8
+	Sub  int // voxel of a part or of a block with relief, or -1
+	// Face is the face of the cell (or the part's voxel) the ray entered
+	// through; for a block with relief, the block face the voxel hit
+	// belongs to (its own if that face shows, else the nearest one that
+	// does), and VFace the voxel's own face.
+	Face, VFace int
+	ID          uint8 // the material hit
+	K           int   // frame of an animated part
+	Relief      bool  // a voxel of a block with relief (Sub, VFace) rather than of a part
 }
 
 // Trace walks the grid from o along unit d up to maxT, into parts, and
 // returns the first solid it meets. skip, if in bounds, is a cell that
 // never counts (a light's own block).
 func (w *World) Trace(o, d Vec3, maxT float64, skip [3]int) Hit {
+	return w.TraceAt(o, d, maxT, skip, 0)
+}
+
+// TraceAt is Trace at time t, for animated parts.
+func (w *World) TraceAt(o, d Vec3, maxT float64, skip [3]int, t float64) Hit {
 	t0, t1 := 0.0, maxT
 	entry := -1
 	for a := range 3 {
@@ -128,12 +139,23 @@ func (w *World) Trace(o, d Vec3, maxT float64, skip [3]int) Hit {
 	}
 	for {
 		if v := w.Vox[(z*w.D+y)*w.W+x]; v != 0 && !(x == skip[0] && y == skip[1] && z == skip[2]) {
-			if int(v) < len(w.Palette) && w.Palette[v].IsPart() {
-				if h := w.tracePart(&w.Palette[v], o, d, tc, face, x, y, z); h.Hit {
+			if int(v) >= len(w.Palette) {
+				return Hit{Hit: true, T: tc, Cell: [3]int{x, y, z}, Sub: -1, Face: face, VFace: face, ID: v}
+			}
+			b := &w.Palette[v]
+			if b.IsPart() {
+				k := w.FrameAt(v, t)
+				if h := w.traceFine(&w.Palette[w.FrameOf(v, k)], o, d, tc, face, x, y, z); h.Hit {
+					h.K = k
+					return h
+				}
+			} else if b.relief {
+				if h := w.traceFine(b, o, d, tc, face, x, y, z); h.Hit {
+					h.Face, h.Relief = w.blockFace(x, y, z, h.VFace, o.Add(d.Mul(h.T))), true
 					return h
 				}
 			} else {
-				return Hit{Hit: true, T: tc, Cell: [3]int{x, y, z}, Sub: -1, Face: face, ID: v}
+				return Hit{Hit: true, T: tc, Cell: [3]int{x, y, z}, Sub: -1, Face: face, VFace: face, ID: v}
 			}
 		}
 		if tMaxX < tMaxY && tMaxX < tMaxZ {
@@ -158,8 +180,47 @@ func (w *World) Trace(o, d Vec3, maxT float64, skip [3]int) Hit {
 	}
 }
 
-// tracePart walks the sub-voxels of a part entered at ray time tc through face.
-func (w *World) tracePart(b *BlockType, o, d Vec3, tc float64, face, cx, cy, cz int) Hit {
+// blockFace returns the face of block x, y, z that a voxel face f at p
+// belongs to: f if it shows, else the showing face nearest to p.
+func (w *World) blockFace(x, y, z, f int, p Vec3) int {
+	if f >= 0 && w.Exposed(x, y, z, f) {
+		return f
+	}
+	lp := p.Sub(Vec3{float64(x), float64(y), float64(z)})
+	best, bd := f, math.Inf(1)
+	if best < 0 {
+		best = FacePZ // the ray started inside
+	}
+	for g := range 6 {
+		if w.Exposed(x, y, z, g) {
+			if d := planeDist(lp, g); d < bd {
+				best, bd = g, d
+			}
+		}
+	}
+	return best
+}
+
+// planeDist is how far lp (in a unit cell) lies inside the cell's face f.
+func planeDist(lp Vec3, f int) float64 {
+	switch f {
+	case FacePX:
+		return 1 - lp.X
+	case FaceNX:
+		return lp.X
+	case FacePY:
+		return 1 - lp.Y
+	case FaceNY:
+		return lp.Y
+	case FacePZ:
+		return 1 - lp.Z
+	}
+	return lp.Z
+}
+
+// traceFine walks the voxels of a cell entered at ray time tc through
+// face: a part's, or a block with relief's.
+func (w *World) traceFine(b *BlockType, o, d Vec3, tc float64, face, cx, cy, cz int) Hit {
 	base := Vec3{float64(cx), float64(cy), float64(cz)}
 	// in sub-voxel units from the cell's corner
 	p := o.Add(d.Mul(tc)).Sub(base).Mul(Sub)
@@ -174,10 +235,23 @@ func (w *World) tracePart(b *BlockType, o, d Vec3, tc float64, face, cx, cy, cz 
 	tMaxY, tDY := boundary(p.Y, d.Y, y), invAbs(d.Y)
 	tMaxZ, tDZ := boundary(p.Z, d.Z, z), invAbs(d.Z)
 	ts := 0.0
+	part := b.IsPart()
+	open := uint8(0)
+	if !part {
+		for f := range 6 {
+			if w.Exposed(cx, cy, cz, f) {
+				open |= 1 << f
+			}
+		}
+	}
 	for range 3 * Sub {
 		i := SubIndex(x, y, z)
-		if m := b.Part[i]; m != 0 {
-			return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, ID: m}
+		if part {
+			if m := b.Part[i]; m != 0 {
+				return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: m}
+			}
+		} else if b.SolidAt(cx*Sub+x, cy*Sub+y, cz*Sub+z, open) {
+			return Hit{Hit: true, T: tc + ts/Sub, Cell: [3]int{cx, cy, cz}, Sub: i, Face: face, VFace: face, ID: uint8(b.id)}
 		}
 		if tMaxX < tMaxY && tMaxX < tMaxZ {
 			x += stepX
@@ -259,11 +333,15 @@ func (w *World) NewPart(name string, m uint8) uint8 {
 		return 0
 	}
 	part := make([]uint8, Sub*Sub*Sub)
+	mb := w.Block(m)
 	for i := range part {
-		part[i] = m
+		// keep the material's relief, as seen with every face showing
+		if x, y, z := SubCoords(i); mb == nil || mb.SolidAt(x, y, z, 0x3f) {
+			part[i] = m
+		}
 	}
 	bt := BlockType{Name: name, Color: "#888888", Part: part}
-	if mb := w.Block(m); mb != nil {
+	if mb != nil {
 		bt.Color = mb.Color
 	}
 	w.Palette = append(w.Palette, bt)

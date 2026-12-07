@@ -42,14 +42,32 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 
 	depth := make([]float32, iw*ih)
 	face := make([]int32, iw*ih)
-	uv := make([]float32, iw*ih*2)
+	hdr := make([]Vec3, iw*ih)
 	for i := range depth {
 		depth[i] = noDepth
 		face[i] = -1
 	}
-	rasterize(w, lm, &view, iw, ih, depth, face, uv, o.Time)
+	g := newGlossEnv(&env, &view)
+	// every pixel traces its ray into the voxels
+	far := float64(w.W + w.D + w.H)
+	parallelRows(ih, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			for x := range iw {
+				p, d := view.Ray(float64(x)+0.5, float64(y)+0.5)
+				orig := p.Add(d.Mul(2 * far))
+				h := w.TraceAt(orig, d.Mul(-1), 4*far, [3]int{-1, -1, -1}, o.Time)
+				if !h.Hit {
+					continue
+				}
+				pt := orig.Sub(d.Mul(h.T))
+				_, _, dep := view.Project(pt)
+				i := y*iw + x
+				depth[i] = float32(dep)
+				hdr[i], face[i] = shadeHit(w, lm, &g, h, pt, o.Grid)
+			}
+		}
+	})
 
-	hdr := make([]Vec3, iw*ih)
 	bgTop, bgBot := Hex(env.BgTop), Hex(env.BgBottom)
 	// depth range for haze
 	dmin, dmax := float32(math.Inf(1)), float32(math.Inf(-1))
@@ -58,7 +76,6 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 			dmin, dmax = min(dmin, d), max(dmax, d)
 		}
 	}
-	g := newGlossEnv(&env, &view)
 	ws := o.Weather.Setup(&view, w)
 	S := view.Cam.Zoom
 	parallelRows(ih, func(y0, y1 int) {
@@ -66,45 +83,26 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 			bg := bgTop.Lerp(bgBot, float64(y)/float64(ih))
 			for x := range iw {
 				i := y*iw + x
-				fi := face[i]
-				if fi < 0 {
-					hdr[i] = bg.Mul(1 / max(env.Exposure, 1e-3))
-					if ws.Code != 0 {
-						hdr[i] = ws.Apply(hdr[i], (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, math.Inf(-1), S, o.Time, env.Exposure)
-					}
-					continue
-				}
-				fr := lm.Faces[fi]
-				u, v := float64(uv[2*i]), float64(uv[2*i+1])
-				bx, by, f := int(fr.X), int(fr.Y), int(fr.F)
-				bt := &w.Palette[w.Material(fr)]
-				tu, tv := fr.TexUV(u, v)
-				alb := bt.Albedo(faceTexKind(f), tu, tv)
 				var c Vec3
-				if bt.Emissive() {
-					c = alb.Mul(bt.Emit)
+				hit := face[i] >= 0 || depth[i] != noDepth
+				if !hit {
+					c = bg.Mul(1 / max(env.Exposure, 1e-3))
 				} else {
-					light := lm.SampleFace(int(fi), u, v)
-					c = alb.Hadamard(light)
-					if bt.Gloss > 0 && f == FacePZ {
-						c = c.Mul(1 - 0.4*bt.Gloss).Add(gloss(&g, light, tu, tv, bx, by).Mul(bt.Gloss * 0.6))
+					c = hdr[i]
+					if o.Outline > 0 {
+						c = c.Mul(1 - o.Outline*0.5*silhouette(depth, iw, ih, x, y, ss))
 					}
-				}
-				if o.Grid > 0 && f == FacePZ && fr.S == 0 {
-					e := min(u, v, 1-u, 1-v)
-					if e < 0.04 {
-						c = c.Mul(1 - o.Grid*0.25)
+					if env.Fog > 0 && dmax > dmin {
+						far := 1 - float64((depth[i]-dmin)/(dmax-dmin))
+						c = c.Lerp(bg.Mul(1/max(env.Exposure, 1e-3)), env.Fog*far*far)
 					}
-				}
-				if o.Outline > 0 {
-					c = c.Mul(1 - o.Outline*0.5*silhouette(depth, iw, ih, x, y, ss))
-				}
-				if env.Fog > 0 && dmax > dmin {
-					far := 1 - float64((depth[i]-dmin)/(dmax-dmin))
-					c = c.Lerp(bg.Mul(1/max(env.Exposure, 1e-3)), env.Fog*far*far)
 				}
 				if ws.Code != 0 {
-					c = ws.Apply(c, (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, float64(depth[i]), S, o.Time, env.Exposure)
+					hd := math.Inf(-1)
+					if hit {
+						hd = float64(depth[i])
+					}
+					c = ws.Apply(c, (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, hd, S, o.Time, env.Exposure)
 				}
 				hdr[i] = c
 			}
@@ -180,74 +178,63 @@ func silhouette(depth []float32, w, h, x, y, ss int) float64 {
 	return edge
 }
 
-// rasterize fills the depth, face and uv buffers with every visible face.
-func rasterize(w *World, lm *Lightmap, v *View, iw, ih int, depth []float32, face []int32, uv []float32, t float64) {
-	type quad struct {
-		ox, oy, ax, ay, bx, by float64
-		d0, da, db             float64
-		i00, i01, i10, i11     float64 // inverse of [A B]
-		minX, minY, maxX, maxY int
-		fi                     int32
+// shadeHit returns the color (linear, before exposure) of what a ray hit
+// at pt, and the lightmap face it took its light from (-1 for none).
+func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64) (Vec3, int32) {
+	cx, cy, cz := h.Cell[0], h.Cell[1], h.Cell[2]
+	m := &w.Palette[h.ID]
+	var fx, fy, fz int
+	if h.Sub >= 0 {
+		sx, sy, sz := SubCoords(h.Sub)
+		fx, fy, fz = cx*Sub+sx, cy*Sub+sy, cz*Sub+sz
+	} else {
+		q := pt.Sub(FaceNormal[h.VFace].Mul(1e-4)).Mul(Sub)
+		fx, fy, fz = int(math.Floor(q.X)), int(math.Floor(q.Y)), int(math.Floor(q.Z))
 	}
-	quads := make([]quad, 0, len(lm.Faces)/2)
-	for fi, fr := range lm.Faces {
-		f := int(fr.F)
-		if FaceNormal[f].Dot(v.D) <= 1e-6 || (fr.S > 0 && w.subHidden(fr)) {
-			continue
+	alb := m.VoxelColor(fx, fy, fz)
+	cell := w.idx(cx, cy, cz)
+	relief := h.Relief
+	var light Vec3
+	fi := int32(-1)
+	var u, v float64
+	if h.Sub >= 0 && !relief {
+		fr := FaceRef{X: int16(cx), Y: int16(cy), Z: int16(cz), F: uint8(h.VFace), S: uint16(h.Sub + 1), K: uint8(h.K)}
+		if idx := lm.FaceIndex(w, fr); idx >= 0 {
+			u, v = fr.UVAt(pt)
+			light, fi = lm.SampleFace(idx, u, v), int32(idx)
 		}
-		if fr.S > 0 && int(fr.K) != w.FrameAt(w.Get(int(fr.X), int(fr.Y), int(fr.Z)), t) {
-			continue // another frame of an animated part
+	} else {
+		f := h.Face
+		fr := FaceRef{X: int16(cx), Y: int16(cy), Z: int16(cz), F: uint8(f)}
+		u, v = fr.UVAt(pt)
+		if idx := lm.Index[cell*6+f]; idx >= 0 {
+			light, fi = lm.SampleFace(int(idx), u, v), idx
 		}
-		ox, oy, d0 := v.Project(fr.Point(0, 0))
-		ux, uy, du := v.Project(fr.Point(1, 0))
-		vx, vy, dv := v.Project(fr.Point(0, 1))
-		q := quad{ox: ox, oy: oy, ax: ux - ox, ay: uy - oy, bx: vx - ox, by: vy - oy, d0: d0, da: du - d0, db: dv - d0, fi: int32(fi)}
-		det := q.ax*q.by - q.bx*q.ay
-		if math.Abs(det) < 1e-9 {
-			continue
-		}
-		q.i00, q.i01, q.i10, q.i11 = q.by/det, -q.bx/det, -q.ay/det, q.ax/det
-		xs := []float64{ox, ux, vx, ux + vx - ox}
-		ys := []float64{oy, uy, vy, uy + vy - oy}
-		q.minX, q.maxX = int(math.Floor(min(xs[0], xs[1], xs[2], xs[3]))), int(math.Ceil(max(xs[0], xs[1], xs[2], xs[3])))
-		q.minY, q.maxY = int(math.Floor(min(ys[0], ys[1], ys[2], ys[3]))), int(math.Ceil(max(ys[0], ys[1], ys[2], ys[3])))
-		if q.maxX < 0 || q.maxY < 0 || q.minX >= iw || q.minY >= ih {
-			continue
-		}
-		quads = append(quads, q)
-	}
-	const eps = 1e-3
-	parallelRows(ih, func(y0, y1 int) {
-		for qi := range quads {
-			q := &quads[qi]
-			if q.maxY < y0 || q.minY >= y1 {
-				continue
-			}
-			ya, yb := max(q.minY, y0), min(q.maxY, y1-1)
-			xa, xb := max(q.minX, 0), min(q.maxX, iw-1)
-			for y := ya; y <= yb; y++ {
-				py := float64(y) + 0.5 - q.oy
-				row := y * iw
-				for x := xa; x <= xb; x++ {
-					px := float64(x) + 0.5 - q.ox
-					u := q.i00*px + q.i01*py
-					if u < -eps || u > 1+eps {
-						continue
-					}
-					vv := q.i10*px + q.i11*py
-					if vv < -eps || vv > 1+eps {
-						continue
-					}
-					d := float32(q.d0 + u*q.da + vv*q.db)
-					i := row + x
-					if d > depth[i] {
-						depth[i], face[i] = d, q.fi
-						uv[2*i], uv[2*i+1] = float32(u), float32(vv)
-					}
-				}
+		if relief {
+			if h.VFace == f {
+				// the floor of a groove: as deep as it sinks, darker
+				d := planeDist(pt.Sub(Vec3{float64(cx), float64(cy), float64(cz)}), f)
+				light = light.Mul(min(max(1-1.6*d, 0.55), 1))
+			} else {
+				light = light.Mul(0.7) // a groove's wall
 			}
 		}
-	})
+	}
+	if m.Emissive() {
+		return alb.Mul(m.Emit), fi
+	}
+	c := alb.Hadamard(light)
+	if h.VFace == FacePZ {
+		if m.Gloss > 0 {
+			fr := FaceRef{X: int16(cx), Y: int16(cy), Z: int16(cz), F: FacePZ}
+			tu, tv := fr.TexUV(u, v)
+			c = c.Mul(1 - 0.4*m.Gloss).Add(gloss(g, light, tu, tv, cx, cy).Mul(m.Gloss * 0.6))
+		}
+		if grid > 0 && (h.Sub < 0 || relief) && min(u, v, 1-u, 1-v) < 0.04 {
+			c = c.Mul(1 - grid*0.25)
+		}
+	}
+	return c, fi
 }
 
 // parallelRows runs fn over bands of rows on every CPU.
