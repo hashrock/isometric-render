@@ -33,6 +33,7 @@ type Renderer struct {
 	bake              any // the bake the textures show, to tell when to upload
 	vox, index, lm    *ui.Bitmap
 	atlas             *ui.Bitmap
+	hmapY             int // the atlas row where the column heights start
 	cols, lmCols, lmN int
 	size              [3]int
 	frames            map[*engine.SpriteFrame][4]float32
@@ -138,8 +139,16 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		x += f.W + 1
 		shelf = max(shelf, f.H)
 	}
-	h := y + shelf + 1
+	// below the frames, the height of each column (x fastest), for
+	// weather: what rain and snow hit
+	r.hmapY = y + shelf + 1
+	tops := engine.ColumnTops(w)
+	h := r.hmapY + (len(tops)+atlasW-1)/atlasW
 	img := image.NewRGBA(image.Rect(0, 0, atlasW, h))
+	for i, t := range tops {
+		o := img.PixOffset(i%atlasW, r.hmapY+i/atlasW)
+		img.Pix[o], img.Pix[o+1], img.Pix[o+3] = uint8(t), uint8(t>>8), 255
+	}
 	for b := 1; b < nb; b++ {
 		bt := &w.Palette[b]
 		for kind := range 3 {
@@ -270,6 +279,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 	u["WAnchor"] = []float32{float32(ws.Anchor[0]), float32(ws.Anchor[1])}
 	u["WScale"] = float32(S)
 	u["WFocus"] = float32(ws.FocusDepth)
+	u["HMapY"] = float32(r.hmapY)
 	r.sprites(u, &v, f, k, S)
 	r.glows(u, &v, k, S)
 	voxelShader.Draw(p, box, shader.Options{Uniforms: u, Images: [4]*ui.Bitmap{r.vox, r.lm, r.index, r.atlas}})

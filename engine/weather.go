@@ -31,6 +31,34 @@ type WeatherSetup struct {
 	First        float64    // index of the first layer
 	Anchor       [2]float64 // the focus in screen units, so drops stay put as the view pans
 	FocusDepth   float64    // the focus's depth along the view
+
+	// what drops hit: a drop under something (a roof, a tree) is not
+	// there. Tops holds each column's height (x fastest), W×D of them.
+	Tops  []int32
+	W, D  int
+	Focus Vec3
+	ViewD Vec3 // toward the viewer, unit
+}
+
+// ColumnTops returns, for each column x, y of w (x fastest), the height
+// above its highest solid cell.
+func ColumnTops(w *World) []int32 {
+	t := make([]int32, w.W*w.D)
+	for y := range w.D {
+		for x := range w.W {
+			t[x+y*w.W] = int32(w.Height(x, y))
+		}
+	}
+	return t
+}
+
+// covered reports whether the world point p is under something.
+func (ws *WeatherSetup) covered(p Vec3) bool {
+	x, y := int(math.Floor(p.X)), int(math.Floor(p.Y))
+	if ws.Tops == nil || x < 0 || y < 0 || x >= ws.W || y >= ws.D {
+		return false
+	}
+	return p.Z < float64(ws.Tops[x+y*ws.W])
 }
 
 // Setup returns the weather setup for a view of world w.
@@ -43,6 +71,10 @@ func (wt Weather) Setup(v *View, w *World) WeatherSetup {
 	f := v.Cam.Focus
 	ws.FocusDepth = f.Dot(v.D)
 	ws.First = math.Floor(ws.FocusDepth/ws.Spacing) - WeatherLayers/2
+	ws.Focus, ws.ViewD = f, v.D
+	if ws.Code != 0 && w != nil {
+		ws.Tops, ws.W, ws.D = ColumnTops(w), w.W, w.D
+	}
 	S := v.Cam.Zoom
 	ws.Anchor = [2]float64{(v.Ex[0]*f.X + v.Ey[0]*f.Y + v.Ez[0]*f.Z) / S, (v.Ex[1]*f.X + v.Ey[1]*f.Y + v.Ez[1]*f.Z) / S}
 	return ws
@@ -70,12 +102,12 @@ func (wt Weather) amount() float64 {
 // Surface changes the color alb (linear) of a surface in the weather: rain
 // wets everything a little darker, and up-facing surfaces open to the sky
 // (up, open) most; snow settles white on those.
-func (wt Weather) Surface(alb Vec3, up, open bool) Vec3 {
+func (wt Weather) Surface(alb Vec3, up, open bool, p Vec3, t float64) Vec3 {
 	amt := wt.amount()
 	switch wt.Code() {
 	case 1:
 		if up && open {
-			return alb.Mul(1 - 0.32*amt)
+			return alb.Mul(1 - 0.32*amt).Add(V(0.45, 0.5, 0.55).Mul(Splash(p, t, amt)))
 		}
 		return alb.Mul(1 - 0.12*amt)
 	case 2:
@@ -86,12 +118,35 @@ func (wt Weather) Surface(alb Vec3, up, open bool) Vec3 {
 	return alb
 }
 
+// Splash is how bright a raindrop's splash is at p on a surface open to
+// the rain at time t: rings that spread and fade where drops land, one
+// place in each half-cell square, at random moments.
+func Splash(p Vec3, t, amt float64) float64 {
+	const g, period = 0.5, 0.7
+	i, j := math.Floor(p.X/g), math.Floor(p.Y/g)
+	h0, h1, h2 := whash(i, j, 7.1)
+	ph := fract(t/period + h0)
+	n := math.Floor(t/period + h0)
+	on, _, _ := whash(i, j, n)
+	if on >= 0.55*amt {
+		return 0
+	}
+	cx, cy := (i+0.25+0.5*h1)*g, (j+0.25+0.5*h2)*g
+	d := math.Hypot(p.X-cx, p.Y-cy)
+	r := 0.03 + 0.17*ph
+	ring := 1 - smoothstep(0, 0.03, math.Abs(d-r))
+	return ring * (1 - ph) * (1 - ph)
+}
+
 // Apply draws the weather over color c (linear, before exposure) at screen
 // units ox, oy from the center, over a surface at depth hit (relative to
 // the focus, larger nearer; -Inf for the sky), at time t. S is pixels per
 // screen unit. The air thickens with distance (grey-blue in rain, white in
 // snow), and nearer drops fall longer, wider and brighter than far ones.
-func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64) Vec3 {
+//
+// p is the point on the focus plane seen at this pixel, to place each
+// drop in the world: drops under a roof or a tree are not drawn.
+func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec3) Vec3 {
 	if ws.Code == 0 {
 		return c
 	}
@@ -111,9 +166,14 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64) Vec3 
 	} else {
 		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(inv), 0.4*amt*far)
 	}
+	rel0 := p.Sub(ws.Focus).Dot(ws.ViewD)
 	for i := range WeatherLayers {
 		k := ws.First + float64(i)
 		if k*ws.Spacing <= hitW {
+			continue
+		}
+		// the layer's point at this pixel, in the world
+		if ws.covered(p.Add(ws.ViewD.Mul(k*ws.Spacing - ws.FocusDepth - rel0))) {
 			continue
 		}
 		near := float64(i) / (WeatherLayers - 1)

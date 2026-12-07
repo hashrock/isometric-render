@@ -119,7 +119,7 @@ func TestWeatherFalls(t *testing.T) {
 		col := func(tm float64) []float64 {
 			var out []float64
 			for y := 0.0; y < 40; y += 0.02 {
-				out = append(out, ws.Apply(Vec3{}, 3.3, y, math.Inf(-1), 40, tm, 1).X)
+				out = append(out, ws.Apply(Vec3{}, 3.3, y, math.Inf(-1), 40, tm, 1, Vec3{}).X)
 			}
 			return out
 		}
@@ -138,5 +138,28 @@ func TestWeatherFalls(t *testing.T) {
 		if bi <= 0 {
 			t.Fatalf("%s moves by %d steps, not down", kind, bi)
 		}
+	}
+}
+
+// TestWeatherCover: rain does not fall under a roof, and drops landing in
+// the open splash.
+func TestWeatherCover(t *testing.T) {
+	s := NewScene(8, 8, 10)
+	s.World.Fill(0, 0, 0, 7, 7, 0, BStone)
+	s.World.Fill(0, 0, 8, 3, 7, 8, BPlanks) // a roof over the west half
+	v := s.Camera.Bind(200, 150)
+	ws := Weather{Kind: "rain"}.Setup(&v, s.World)
+	if !ws.covered(V(1.5, 3.5, 4)) || ws.covered(V(6.5, 3.5, 4)) || ws.covered(V(1.5, 3.5, 9.5)) {
+		t.Fatal("cover is wrong under and beside the roof")
+	}
+	n := 0
+	for i := range 400 {
+		p := V(float64(i%20)*0.37, float64(i/20)*0.29, 1)
+		if Splash(p, 0.3, 1) > 0.1 {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no splashes")
 	}
 }

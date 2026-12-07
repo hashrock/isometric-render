@@ -47,6 +47,7 @@ var SunLum float
 var Time float
 var EntryW float // atlas: texels across a palette entry
 var PerRow float // atlas: palette entries to a row
+var HMapY float  // atlas: the row where column heights start (4096 to a row)
 var Weather vec4 // kind (1 rain, 2 snow), amount, layer spacing, first layer
 var WAnchor vec2 // the focus in screen units
 var WScale float // DIPs per screen unit
@@ -539,7 +540,43 @@ func whash(p vec3) vec3 {
 }
 
 // weather draws rain or snow over col, as engine.WeatherSetup.Apply.
-func weather(col vec3, pos vec2, hitW float) vec3 {
+// colTop is the height above column x, y's highest solid cell.
+func colTop(x, y int) int {
+	i := x + y*int(Size.x)
+	r := i / 4096
+	c := image3At(vec2(float(i-r*4096)+0.5, HMapY+float(r)+0.5))
+	return int(c.r*255+0.5) + int(c.g*255+0.5)*256
+}
+
+// covered is engine.WeatherSetup.covered: whether p is under something.
+func covered(p vec3) bool {
+	x := int(floor(p.x))
+	y := int(floor(p.y))
+	if p.x < 0 || p.y < 0 || x >= int(Size.x) || y >= int(Size.y) {
+		return false
+	}
+	return p.z < float(colTop(x, y))
+}
+
+// splash is engine.Splash: rings where raindrops land.
+func splash(p vec3, t, amt float) float {
+	i := floor(p.x / 0.5)
+	j := floor(p.y / 0.5)
+	h := whash(vec3(i, j, 7.1))
+	ph := fract(t/0.7 + h.x)
+	n := floor(t/0.7 + h.x)
+	on := whash(vec3(i, j, n))
+	if on.x >= 0.55*amt {
+		return 0
+	}
+	c := vec2((i+0.25+0.5*h.y)*0.5, (j+0.25+0.5*h.z)*0.5)
+	d := length(p.xy - c)
+	r := 0.03 + 0.17*ph
+	ring := 1 - smoothstep(0, 0.03, abs(d-r))
+	return ring * (1 - ph) * (1 - ph)
+}
+
+func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 	if Weather.x < 0.5 {
 		return col
 	}
@@ -555,9 +592,13 @@ func weather(col vec3, pos vec2, hitW float) vec3 {
 	} else {
 		col = mix(col, vec3(0.8, 0.83, 0.9)*inv, 0.4*amt*far)
 	}
+	rel0 := dot(pf-Focus, Dir)
 	for i := 0; i < 12; i++ {
 		k := Weather.w + float(i)
 		if k*Weather.z <= hitW {
+			continue
+		}
+		if covered(pf + Dir*(k*Weather.z-WFocus-rel0)) {
 			continue
 		}
 		near := float(i) / 11
@@ -597,22 +638,12 @@ func weather(col vec3, pos vec2, hitW float) vec3 {
 
 // skyOpen reports whether nothing lies above cell x, y, z.
 func skyOpen(x, y, z int) bool {
-	for i := 1; i < 256; i++ {
-		zz := z + i
-		if zz >= int(Size.z) {
-			return true
-		}
-		v := voxel(x, y, zz)
-		if v.r > 0.001 || v.b > 0.001 {
-			return false
-		}
-	}
-	return true
+	return colTop(x, y) == z+1
 }
 
 // wetSnow is engine.Weather.Surface: rain darkens, snow settles on
 // up-facing surfaces open to the sky.
-func wetSnow(alb vec3, up bool, cx, cy, cz int) vec3 {
+func wetSnow(alb vec3, up bool, cx, cy, cz int, p vec3) vec3 {
 	if Weather.x < 0.5 {
 		return alb
 	}
@@ -623,7 +654,7 @@ func wetSnow(alb vec3, up bool, cx, cy, cz int) vec3 {
 	}
 	if Weather.x < 1.5 {
 		if open {
-			return alb * (1 - 0.32*amt)
+			return alb*(1-0.32*amt) + vec3(0.45, 0.5, 0.55)*splash(p, Time, amt)
 		}
 		return alb * (1 - 0.12*amt)
 	}
@@ -842,7 +873,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		if blk.x > 0 {
 			col = alb * blk.x
 		} else {
-			alb = wetSnow(alb, face == 4, cx, cy, cz)
+			alb = wetSnow(alb, face == 4, cx, cy, cz, hp)
 			light := vec3(0)
 			if relief {
 				open := int(voxel(cx, cy, cz).g*255 + 0.5)
@@ -913,9 +944,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		col = bg / max(Exposure, 0.001)
 	}
 	if hit {
-		col = weather(col, pos, hdepth+WFocus)
+		col = weather(col, pos, hdepth+WFocus, Focus+vec3(wx, wy, 0))
 	} else {
-		col = weather(col, pos, -1e9)
+		col = weather(col, pos, -1e9, Focus+vec3(wx, wy, 0))
 	}
 
 	// glow around lights
