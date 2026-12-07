@@ -65,17 +65,21 @@ func (ws *WeatherSetup) Light(env Env, lamps []LightSource) {
 }
 
 // dropLight is the light falling on a drop at p.
-func (ws *WeatherSetup) dropLight(p Vec3) Vec3 {
-	c := ws.Ambient
+// lit is how much lamp light it is, 0..1: drops out of any lamp's light
+// are fainter.
+func (ws *WeatherSetup) dropLight(p Vec3) (c Vec3, lit float64) {
+	c = ws.Ambient
 	for _, l := range ws.Lamps {
 		d := l.Pos.Sub(p).Len()
 		if d >= l.Radius {
 			continue
 		}
 		win := 1 - (d/l.Radius)*(d/l.Radius)
-		c = c.Add(l.Color.Mul(win * win / (1 + 0.35*d*d/(Scale*Scale)) * 4))
+		k := win * win / (1 + 0.35*d*d/(Scale*Scale)) * 4
+		c = c.Add(l.Color.Mul(k))
+		lit += k * l.Color.MaxComp()
 	}
-	return c
+	return c, min(lit*2, 1)
 }
 
 // ColumnTops returns, for each column x, y of w (x fastest), the height
@@ -140,12 +144,16 @@ func (wt Weather) amount() float64 {
 // Surface changes the color alb (linear) of a surface in the weather: rain
 // wets everything a little darker, and up-facing surfaces open to the sky
 // (up, open) most; snow settles white on those.
-func (wt Weather) Surface(alb Vec3, up, open bool, p Vec3, t float64) Vec3 {
+//
+// vd is the direction toward the viewer: a drop bouncing up off the
+// surface is drawn where it is seen against it.
+func (wt Weather) Surface(alb Vec3, up, open bool, p Vec3, t float64, vd Vec3) Vec3 {
 	amt := wt.amount()
 	switch wt.Code() {
 	case 1:
 		if up && open {
-			return alb.Mul(1 - 0.32*amt).Add(V(0.45, 0.5, 0.55).Mul(Splash(p, t, amt)))
+			return alb.Mul(1 - 0.32*amt).Add(V(0.45, 0.5, 0.55).Mul(Splash(p, t, amt))).
+				Add(V(0.6, 0.65, 0.7).Mul(Bounce(p, vd, t, amt)))
 		}
 		return alb.Mul(1 - 0.12*amt)
 	case 2:
@@ -154,6 +162,37 @@ func (wt Weather) Surface(alb Vec3, up, open bool, p Vec3, t float64) Vec3 {
 		}
 	}
 	return alb
+}
+
+// Bounce is how bright, at p on a surface open to the rain, a drop is that
+// now and then hops up from a splash and falls back: it flies up to a
+// quarter cell high, and is seen on the surface below it along vd.
+func Bounce(p, vd Vec3, t, amt float64) float64 {
+	const g, period, top = 0.5, 0.7, 0.25
+	// where the drop is seen is off its landing place by up to this
+	ox, oy := vd.X/vd.Z*top/2, vd.Y/vd.Z*top/2
+	bi, bj := math.Floor((p.X+ox)/g), math.Floor((p.Y+oy)/g)
+	best := 0.0
+	for dj := -1.0; dj <= 1; dj++ {
+		for di := -1.0; di <= 1; di++ {
+			i, j := bi+di, bj+dj
+			h0, h1, h2 := whash(i, j, 7.1)
+			ph := fract(t/period + h0)
+			n := math.Floor(t/period + h0)
+			on, hop, dir := whash(i, j, n)
+			u := ph / 0.6
+			if on >= 0.55*amt || hop >= 0.3 || u >= 1 {
+				continue
+			}
+			h := top * 4 * u * (1 - u)
+			a := dir * 2 * math.Pi
+			x := (i+0.25+0.5*h1)*g + math.Cos(a)*0.12*u
+			y := (j+0.25+0.5*h2)*g + math.Sin(a)*0.12*u
+			d := math.Hypot(p.X-(x-vd.X/vd.Z*h), p.Y-(y-vd.Y/vd.Z*h))
+			best = math.Max(best, 1-smoothstep(0.02, 0.04, d))
+		}
+	}
+	return best
 }
 
 // Splash is how bright a raindrop's splash is at p on a surface open to
@@ -225,12 +264,12 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 		near := min(max((k*ws.Spacing-ws.FocusDepth+span)/(2*span), 0), 1)
 		if ws.Code == 1 {
 			const cw, ch = 0.5, 2.4
-			L := 0.5 + 0.9*near
+			L := 0.25 + 0.45*near
 			aa := ax - ay*0.12
-			bb := ay - t*7 + k*13.7
+			bb := ay - t*9.8 + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.06*amt {
+			if hx >= 0.03*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
@@ -238,26 +277,28 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			if ly <= 0 || ly >= L {
 				continue
 			}
-			wd := math.Max(0.02, (0.6+0.9*near)/S)
-			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L
+			wd := math.Max(0.01, (0.3+0.45*near)/S)
+			lc, lit := ws.dropLight(q)
+			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L * (0.5 + 0.5*lit)
 			// a drop is clear: what lies behind shows through, brightened
 			// by the light it catches
-			c = c.Mul(1 - 0.25*a).Add(ws.dropLight(q).Hadamard(V(0.8, 0.85, 0.95)).Mul(0.55 * a))
+			c = c.Mul(1 - 0.25*a).Add(lc.Hadamard(V(0.8, 0.85, 0.95)).Mul(0.55 * a))
 		} else {
 			const cw = 0.6
 			aa := ax + (0.1+0.2*near)*math.Sin(t*1.2+k*1.7+ay*0.9)
 			bb := ay - t*(0.6+0.5*near) + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/cw)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.04*amt {
+			if hx >= 0.02*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
 			ly := bb - (cj+0.2+0.6*hz)*cw
-			r := math.Max(0.03, (0.9+2*near)/S)
-			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near)
+			r := math.Max(0.015, (0.45+near)/S)
+			lc, lit := ws.dropLight(q)
+			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near) * (0.5 + 0.5*lit)
 			// a flake is lit like a little white ball, a bit see-through
-			c = c.Mul(1 - 0.7*a).Add(ws.dropLight(q).Mul(0.8 * a))
+			c = c.Mul(1 - 0.7*a).Add(lc.Mul(0.8 * a))
 		}
 	}
 	return c

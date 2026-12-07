@@ -64,7 +64,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 				_, _, dep := view.Project(pt)
 				i := y*iw + x
 				depth[i] = float32(dep)
-				hdr[i], face[i] = shadeHit(w, lm, &g, h, pt, o.Grid, o.Weather, o.Time)
+				hdr[i], face[i] = shadeHit(w, lm, &g, h, pt, o.Grid, o.Weather, o.Time, view.D)
 			}
 		}
 	})
@@ -210,7 +210,7 @@ func borrowLight(w *World, lm *Lightmap, cx, cy, cz, f int, pt Vec3) (Vec3, int3
 
 // shadeHit returns the color (linear, before exposure) of what a ray hit
 // at pt, and the lightmap face it took its light from (-1 for none).
-func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64, wt Weather, t float64) (Vec3, int32) {
+func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64, wt Weather, t float64, vd Vec3) (Vec3, int32) {
 	cx, cy, cz := h.Cell[0], h.Cell[1], h.Cell[2]
 	m := &w.Palette[h.ID]
 	var fx, fy, fz int
@@ -267,7 +267,7 @@ func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64,
 		return alb.Mul(m.Emit), fi
 	}
 	if wt.Code() != 0 {
-		alb = wt.Surface(alb, h.VFace == FacePZ, w.Height(cx, cy) == cz+1, pt, t)
+		alb = wt.Surface(alb, h.VFace == FacePZ, w.Height(cx, cy) == cz+1, pt, t, vd)
 	}
 	c := alb.Hadamard(light)
 	if h.VFace == FacePZ {

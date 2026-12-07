@@ -119,7 +119,11 @@ func TestWeatherFalls(t *testing.T) {
 		col := func(tm float64) []float64 {
 			var out []float64
 			for y := 0.0; y < 40; y += 0.02 {
-				out = append(out, ws.Apply(Vec3{}, 3.3, y, math.Inf(-1), 40, tm, 1, Vec3{}).X)
+				v := 0.0
+				for x := 3.3; x < 9; x += 0.37 {
+					v += ws.Apply(Vec3{}, x, y, math.Inf(-1), 40, tm, 1, Vec3{}).X
+				}
+				out = append(out, v)
 			}
 			return out
 		}
@@ -184,5 +188,18 @@ func TestWeatherCover(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("no splashes")
+	}
+	// now and then a drop bounces up
+	b := 0
+	for i := range 4000 {
+		p := V(float64(i%80)*0.071, float64(i/80)*0.083, 1)
+		for _, tm := range []float64{0.1, 0.25, 0.4} {
+			if Bounce(p, v.D, tm, 1) > 0.5 {
+				b++
+			}
+		}
+	}
+	if b == 0 {
+		t.Fatal("no drop bounced")
 	}
 }
