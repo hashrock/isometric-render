@@ -114,7 +114,7 @@ func TestUpgradeKeepsLook(t *testing.T) {
 // moment later.
 func TestWeatherFalls(t *testing.T) {
 	for _, kind := range []string{"rain", "snow"} {
-		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, First: 0, Ambient: V(1, 1, 1)}
+		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, Span: 10, Ambient: V(1, 1, 1), ViewD: V(0.5, 0.5, 0.7)}
 		// the screen column through some drop: brightness down the column at t
 		col := func(tm float64) []float64 {
 			var out []float64
@@ -151,6 +151,29 @@ func TestWeatherCover(t *testing.T) {
 	ws := Weather{Kind: "rain"}.Setup(&v, s.World)
 	if !ws.covered(V(1.5, 3.5, 4)) || ws.covered(V(6.5, 3.5, 4)) || ws.covered(V(1.5, 3.5, 9.5)) {
 		t.Fatal("cover is wrong under and beside the roof")
+	}
+	// pixels that see the floor under the roof: the cover takes drops away
+	// there (Tops nil: no cover)
+	ws.Light(s.Env, nil)
+	bare := ws
+	bare.Tops = nil
+	removed := 0
+	for y := 1.0; y < 7; y += 0.13 {
+		for x := 1.0; x < 3; x += 0.11 {
+			sx, sy, hd := v.Project(V(x, y, 1))
+			p, _ := v.Ray(sx, sy)
+			for _, tm := range []float64{0, 0.3, 0.6, 0.9} {
+				ox, oy := (sx-100)/v.Cam.Zoom, (sy-75)/v.Cam.Zoom
+				a := ws.Apply(V(0.3, 0.3, 0.3), ox, oy, hd, v.Cam.Zoom, tm, 1, p)
+				b := bare.Apply(V(0.3, 0.3, 0.3), ox, oy, hd, v.Cam.Zoom, tm, 1, p)
+				if a != b {
+					removed++
+				}
+			}
+		}
+	}
+	if removed == 0 {
+		t.Fatal("no drops were taken away under the roof")
 	}
 	n := 0
 	for i := range 400 {

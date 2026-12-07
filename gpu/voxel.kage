@@ -52,7 +52,7 @@ var WAmbient vec3     // light on rain and snow from the sky and the sun
 var NWLamp int        // lamps lighting rain and snow
 var WLampPos [16]vec4 // xyz, radius
 var WLampCol [16]vec4
-var Weather vec4 // kind (1 rain, 2 snow), amount, layer spacing, first layer
+var Weather vec4 // kind (1 rain, 2 snow), amount, layer spacing, half the world depth
 var WAnchor vec2 // the focus in screen units
 var WScale float // DIPs per screen unit
 var WFocus float // the focus's depth
@@ -603,7 +603,7 @@ func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 	a := WAnchor + (pos-Center)/WScale
 	inv := 1 / max(Exposure, 0.001)
 	amt := Weather.y
-	span := Weather.z * 6
+	span := Weather.w
 	far := clamp((span-(hitW-WFocus))/(2*span), 0, 1)
 	// the haze is as bright as the sky makes it: dark at night
 	hz := inv * min(1, dot(WAmbient, vec3(0.3, 0.59, 0.11))*Exposure/0.69)
@@ -614,17 +614,21 @@ func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 	} else {
 		col = mix(col, vec3(0.8, 0.83, 0.9)*hz, 0.4*amt*far)
 	}
-	rel0 := dot(pf-Focus, Dir)
-	for i := 0; i < 12; i++ {
-		k := Weather.w + float(i)
-		if k*Weather.z <= hitW {
-			continue
-		}
-		q := pf + Dir*(k*Weather.z-WFocus-rel0)
+	pd := dot(pf, Dir)
+	// the layers start just in front of what the pixel sees, or of the
+	// ground's level where it sees nothing
+	start := hitW
+	if hitW < -1e8 {
+		start = pd - pf.z/Dir.z
+	}
+	k0 := floor(start/Weather.z) + 1
+	for i := 0; i < 24; i++ {
+		k := k0 + float(i)
+		q := pf + Dir*(k*Weather.z-pd)
 		if covered(q) {
 			continue
 		}
-		near := float(i) / 11
+		near := clamp((k*Weather.z-WFocus+span)/(2*span), 0, 1)
 		if Weather.x < 1.5 {
 			L := 0.5 + 0.9*near
 			aa := a.x - a.y*0.12
@@ -632,7 +636,7 @@ func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 			ci := floor(aa / 0.5)
 			cj := floor(bb / 2.4)
 			h := whash(vec3(ci, cj, k))
-			if h.x < 0.22*amt {
+			if h.x < 0.06*amt {
 				lx := aa - (ci+0.2+0.6*h.y)*0.5
 				ly := bb - (cj+0.05+0.3*h.z)*2.4
 				if ly > 0 && ly < L {
@@ -647,7 +651,7 @@ func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 			ci := floor(aa / 0.6)
 			cj := floor(bb / 0.6)
 			h := whash(vec3(ci, cj, k))
-			if h.x < 0.14*amt {
+			if h.x < 0.04*amt {
 				lx := aa - (ci+0.2+0.6*h.y)*0.6
 				ly := bb - (cj+0.2+0.6*h.z)*0.6
 				r := max(0.03, (0.9+2*near)/WScale)

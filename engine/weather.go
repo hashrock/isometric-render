@@ -23,15 +23,18 @@ func (wt Weather) Code() float64 {
 	return 0
 }
 
-// WeatherLayers is how many depth layers the drops fall in.
-const WeatherLayers = 12
+// WeatherLayers is how many depth layers of drops a pixel shows: layers
+// lie a cell apart along the view, and a pixel draws those just in front
+// of what it sees, so drops fill the space under a roof too, and the ones
+// there can be taken out.
+const WeatherLayers = 24
 
 // WeatherSetup is what drawing weather in a view needs; the shader gets
 // the same numbers, so the CPU and the GPU draw the same drops.
 type WeatherSetup struct {
 	Code, Amount float64
 	Spacing      float64    // world depth between layers
-	First        float64    // index of the first layer
+	Span         float64    // half the world's depth: near drops are drawn bigger
 	Anchor       [2]float64 // the focus in screen units, so drops stay put as the view pans
 	FocusDepth   float64    // the focus's depth along the view
 
@@ -102,10 +105,10 @@ func (wt Weather) Setup(v *View, w *World) WeatherSetup {
 	if ws.Amount <= 0 {
 		ws.Amount = 0.6
 	}
-	ws.Spacing = math.Max(float64(w.W+w.D+w.H)/WeatherLayers, 1)
+	ws.Spacing = 1
+	ws.Span = math.Max(float64(w.W+w.D+w.H)/2, 1)
 	f := v.Cam.Focus
 	ws.FocusDepth = f.Dot(v.D)
-	ws.First = math.Floor(ws.FocusDepth/ws.Spacing) - WeatherLayers/2
 	ws.Focus, ws.ViewD = f, v.D
 	if ws.Code != 0 && w != nil {
 		ws.Tops, ws.W, ws.D = ColumnTops(w), w.W, w.D
@@ -189,7 +192,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 	ax, ay := ws.Anchor[0]+ox, ws.Anchor[1]+oy
 	hitW := hit + ws.FocusDepth
 	inv := 1 / math.Max(exposure, 1e-3)
-	span := ws.Spacing * WeatherLayers / 2
+	span := ws.Span
 	far := 1.0
 	if !math.IsInf(hit, -1) {
 		far = min(max((span-hit)/(2*span), 0), 1)
@@ -204,18 +207,22 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 	} else {
 		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(hz), 0.4*amt*far)
 	}
-	rel0 := p.Sub(ws.Focus).Dot(ws.ViewD)
+	pd := p.Dot(ws.ViewD)
+	// the layers start just in front of what the pixel sees, or of the
+	// ground's level where it sees nothing
+	start := hitW
+	if math.IsInf(hit, -1) {
+		start = pd - p.Z/ws.ViewD.Z
+	}
+	k0 := math.Floor(start/ws.Spacing) + 1
 	for i := range WeatherLayers {
-		k := ws.First + float64(i)
-		if k*ws.Spacing <= hitW {
-			continue
-		}
+		k := k0 + float64(i)
 		// the layer's point at this pixel, in the world
-		q := p.Add(ws.ViewD.Mul(k*ws.Spacing - ws.FocusDepth - rel0))
+		q := p.Add(ws.ViewD.Mul(k*ws.Spacing - pd))
 		if ws.covered(q) {
 			continue
 		}
-		near := float64(i) / (WeatherLayers - 1)
+		near := min(max((k*ws.Spacing-ws.FocusDepth+span)/(2*span), 0), 1)
 		if ws.Code == 1 {
 			const cw, ch = 0.5, 2.4
 			L := 0.5 + 0.9*near
@@ -223,7 +230,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			bb := ay - t*7 + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.22*amt {
+			if hx >= 0.06*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
@@ -242,7 +249,7 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			bb := ay - t*(0.6+0.5*near) + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/cw)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.14*amt {
+			if hx >= 0.04*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
