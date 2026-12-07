@@ -616,7 +616,7 @@ func (e *Editor) wireBoxV(p *ui.Painter, v *engine.View, lo, hi engine.Vec3, c s
 		pts[i][0], pts[i][1] = e.toDIP(v, q)
 	}
 	for _, ed := range [12][2]int{{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}} {
-		p.Line(pts[ed[0]][0], pts[ed[0]][1], pts[ed[1]][0], pts[ed[1]][1], width, c)
+		line(p, pts[ed[0]][0], pts[ed[0]][1], pts[ed[1]][0], pts[ed[1]][1], width, c)
 	}
 }
 
@@ -656,12 +656,12 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		for x := 0; x <= w.W; x++ {
 			x0, y0 := e.toDIP(&v, engine.V(float64(x), 0, z))
 			x1, y1 := e.toDIP(&v, engine.V(float64(x), float64(w.D), z))
-			p.Line(x0, y0, x1, y1, 1, gc)
+			line(p, x0, y0, x1, y1, 1, gc)
 		}
 		for y := 0; y <= w.D; y++ {
 			x0, y0 := e.toDIP(&v, engine.V(0, float64(y), z))
 			x1, y1 := e.toDIP(&v, engine.V(float64(w.W), float64(y), z))
-			p.Line(x0, y0, x1, y1, 1, gc)
+			line(p, x0, y0, x1, y1, 1, gc)
 		}
 	}
 	// lights and sprites as gizmos for their tools
@@ -673,7 +673,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 			p.FillPath(&c, s.Hex(l.Color))
 			p.StrokePath(&c, 2, s.RGB(255, 255, 255))
 			gx, gy := e.toDIP(&v, engine.V(l.Pos.X, l.Pos.Y, math.Floor(l.Pos.Z-0.5)))
-			p.Line(x, y+7, gx, gy, 1, s.RGBA(255, 255, 255, 0.6))
+			line(p, x, y+7, gx, gy, 1, s.RGBA(255, 255, 255, 0.6))
 		}
 	}
 	if tool == ToolSprite {
@@ -745,7 +745,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		p.StrokePath(&c, 2, s.RGB(255, 255, 255))
 		if tool == ToolLight {
 			x2, y2 := e.toDIP(&v, h.point.Add(engine.V(0, 0, 0.8*engine.Scale)))
-			p.Line(x, y, x2, y2, 1.5, s.RGB(255, 255, 255))
+			line(p, x, y, x2, y2, 1.5, s.RGB(255, 255, 255))
 			var c2 ui.Path
 			c2.Circle(x2, y2, 6)
 			p.FillPath(&c2, s.Hex(e.lightCol.Peek()))
@@ -890,4 +890,13 @@ func (e *Editor) updateStatus() {
 			e.status.Set(st)
 		}
 	}
+}
+
+// line strokes a straight line at any angle (Painter.Line draws only
+// horizontal and vertical ones).
+func line(p *ui.Painter, x0, y0, x1, y1, width float32, c s.Color) {
+	var path ui.Path
+	path.MoveTo(x0, y0)
+	path.LineTo(x1, y1)
+	p.StrokePath(&path, width, c)
 }
