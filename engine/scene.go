@@ -18,6 +18,7 @@ type Scene struct {
 	Entities  []Entity
 	Prefabs   []*Prefab
 	Instances []Instance
+	Weather   Weather
 	Dir       string // where relative asset paths start
 
 	sprites map[string]*Sprite
@@ -35,6 +36,7 @@ type sceneFile struct {
 	Entities  []Entity     `json:"entities"`
 	Prefabs   []*Prefab    `json:"prefabs,omitempty"`
 	Instances []Instance   `json:"instances,omitempty"`
+	Weather   Weather      `json:"weather,omitempty"`
 }
 
 // NewScene makes an empty scene of the given size with a floor-less world.
@@ -78,7 +80,7 @@ func (s *Scene) Marshal() ([]byte, error) {
 	w := s.World
 	f := sceneFile{Version: 1, Size: [3]int{w.W, w.D, w.H}, Palette: w.Palette, Voxels: encodeRLE(w.Vox),
 		Lights: s.Lights, Env: s.Env, Camera: s.Camera, Sprites: s.Defs, Entities: s.Entities,
-		Prefabs: s.Prefabs, Instances: s.Instances}
+		Prefabs: s.Prefabs, Instances: s.Instances, Weather: s.Weather}
 	return json.MarshalIndent(f, "", "  ")
 }
 
@@ -113,7 +115,7 @@ func Load(path string) (*Scene, error) {
 	PrepPalette(pal)
 	s := &Scene{World: &World{W: f.Size[0], D: f.Size[1], H: f.Size[2], Vox: vox, Palette: pal},
 		Lights: f.Lights, Env: f.Env, Camera: f.Camera, Defs: f.Sprites, Entities: f.Entities,
-		Prefabs: f.Prefabs, Instances: f.Instances}
+		Prefabs: f.Prefabs, Instances: f.Instances, Weather: f.Weather}
 	s.Dir, _ = filepath.Abs(filepath.Dir(path))
 	return s, nil
 }

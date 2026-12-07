@@ -64,6 +64,7 @@ type Editor struct {
 	expSize    *ui.Signal[int]
 	expQ       *ui.Signal[int]
 	exporting  *ui.Signal[float64] // progress 0..1, -1 when idle
+	weather    *ui.Signal[int]     // 0 clear, 1 rain, 2 snow
 
 	gpu       gpu.Renderer
 	gpuOn     *ui.Signal[bool]
@@ -146,13 +147,15 @@ type gpuKey struct {
 }
 
 type renderKey struct {
-	gen    int
-	high   bool
-	cam    engine.Camera
-	w, h   int
-	margin int
-	env    engine.Env
-	ol     float64
+	gen     int
+	high    bool
+	cam     engine.Camera
+	w, h    int
+	margin  int
+	env     engine.Env
+	ol      float64
+	anim    int // animation step, for animated parts and weather on the CPU path
+	weather engine.Weather
 }
 
 type renderResult struct {
@@ -229,6 +232,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.expSize = ui.NewSignal(1)
 	e.expQ = ui.NewSignal(1)
 	e.exporting = ui.NewSignal(-1.0)
+	e.weather = ui.NewSignal(0)
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}
@@ -338,8 +342,12 @@ func (e *Editor) tick(pw, ph int, cpu bool) {
 		margin = int(160 * e.scale)
 	}
 	key := renderKey{gen: b.gen, high: b.high, cam: e.Scene.Camera, w: pw, h: ph, margin: margin, env: b.env, ol: e.outline.Peek()}
+	key.weather = e.Scene.Weather
+	if b.world.Animated() || key.weather.Kind != "" {
+		key.anim = int(e.now * 12)
+	}
 	if e.frame != nil && e.frame.bake == b && e.frame.key.w == pw && e.frame.key.h == ph &&
-		e.frame.key.cam.Angle == key.cam.Angle && e.frame.key.cam.Zoom == key.cam.Zoom && e.frame.key.env == key.env && e.frame.key.ol == key.ol {
+		e.frame.key.cam.Angle == key.cam.Angle && e.frame.key.cam.Zoom == key.cam.Zoom && e.frame.key.env == key.env && e.frame.key.ol == key.ol && e.frame.key.anim == key.anim && e.frame.key.weather == key.weather {
 		// same picture but for the focus: shift it while the shift stays in the margin
 		f := e.frame
 		dv := f.frame.View
@@ -358,7 +366,7 @@ func (e *Editor) tick(pw, ph int, cpu bool) {
 	ssaa := max(1, int(math.Round(2/float64(max(e.scale, 1)))))
 	job := func() {
 		t := time.Now()
-		fr := engine.Render(b.world, b.lm, b.env, key.cam, engine.RenderOpts{W: pw + 2*margin, H: ph + 2*margin, SSAA: ssaa, Outline: key.ol})
+		fr := engine.Render(b.world, b.lm, b.env, key.cam, engine.RenderOpts{W: pw + 2*margin, H: ph + 2*margin, SSAA: ssaa, Outline: key.ol, Time: float64(key.anim) / 12, Weather: key.weather})
 		e.renderMs.Store(time.Since(t).Milliseconds())
 		e.frameRes.Store(&renderResult{key: key, frame: fr, bake: b, margin: margin})
 	}

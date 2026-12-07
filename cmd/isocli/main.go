@@ -164,7 +164,7 @@ func cmdInfo(args []string) error {
 
 type renderFlags struct {
 	w, h, ssaa         *int
-	q, env             *string
+	q, env, weather    *string
 	angle, zoom, t, ol *float64
 }
 
@@ -173,7 +173,8 @@ func addRenderFlags(fs *flag.FlagSet) renderFlags {
 		w: fs.Int("w", 1280, "width"), h: fs.Int("h", 800, "height"), ssaa: fs.Int("ssaa", 2, "supersampling"),
 		q: fs.String("q", "high", "draft|high|ultra"), env: fs.String("env", "", "lighting preset"),
 		angle: fs.Float64("angle", -1, "camera angle (deg)"), zoom: fs.Float64("zoom", 0, "zoom"),
-		t: fs.Float64("t", 0, "animation time"), ol: fs.Float64("outline", 0.35, "outline strength"),
+		weather: fs.String("weather", "", "clear|rain|snow (default: the scene's)"),
+		t:       fs.Float64("t", 0, "animation time"), ol: fs.Float64("outline", 0.35, "outline strength"),
 	}
 }
 
@@ -183,6 +184,9 @@ func quality(q string) engine.Quality { return engine.QualityNamed(q) }
 func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *engine.Frame, error) {
 	if *rf.env != "" {
 		s.Env = engine.EnvPreset(*rf.env)
+	}
+	if *rf.weather != "" {
+		s.Weather.Kind = strings.TrimPrefix(*rf.weather, "clear")
 	}
 	if *rf.angle >= 0 {
 		s.Camera.Angle = *rf.angle
@@ -194,7 +198,7 @@ func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *e
 	L := s.Lighter(quality(*rf.q))
 	lm := L.Bake()
 	t1 := time.Now()
-	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol})
+	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather})
 	t2 := time.Now()
 	sprites, errs := s.Sprites()
 	for _, e := range errs {

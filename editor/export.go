@@ -52,7 +52,7 @@ func (e *Editor) Export(path string, size, quality int) {
 	lights := append([]engine.PointLight(nil), e.Scene.Lights...)
 	ents := append([]engine.Entity(nil), e.Scene.Entities...)
 	sprites, _ := e.Scene.Sprites()
-	outline, now := e.outline.Peek(), e.now
+	outline, now, weather := e.outline.Peek(), e.now, e.Scene.Weather
 	e.exporting.Set(0)
 	run := func(report func(float64)) (image.Image, error) {
 		L := engine.NewLighter(world, env, lights, q)
@@ -72,7 +72,7 @@ func (e *Editor) Export(path string, size, quality int) {
 		lm := L.Bake()
 		close(stop)
 		report(0.92)
-		fr := engine.Render(world, lm, env, cam, engine.RenderOpts{W: w, H: h, SSAA: ssaa, Outline: outline})
+		fr := engine.Render(world, lm, env, cam, engine.RenderOpts{W: w, H: h, SSAA: ssaa, Outline: outline, Time: now, Weather: weather})
 		img := image.NewRGBA(fr.Img.Bounds())
 		copy(img.Pix, fr.Img.Pix)
 		engine.Composite(img, fr, L, ents, sprites, now)

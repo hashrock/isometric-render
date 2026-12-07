@@ -115,6 +115,7 @@ type FaceRef struct {
 	X, Y, Z int16
 	F       uint8
 	S       uint8
+	K       uint8 // frame of an animated part
 }
 
 // FaceIndex returns the lightmap face of fr, or -1.
@@ -128,11 +129,16 @@ func (lm *Lightmap) FaceIndex(w *World, fr FaceRef) int {
 	if base < 0 || bt == nil || !bt.IsPart() {
 		return -1
 	}
+	off := 0
+	for k := range int(fr.K) {
+		off += w.Palette[w.FrameOf(w.Vox[c], k)].partFaces
+	}
+	bt = &w.Palette[w.FrameOf(w.Vox[c], int(fr.K))]
 	mask, prefix := bt.PartMask(int(fr.S) - 1)
 	if mask&(1<<fr.F) == 0 {
 		return -1
 	}
-	return int(base) + int(prefix) + bits.OnesCount8(mask&(1<<fr.F-1))
+	return int(base) + off + int(prefix) + bits.OnesCount8(mask&(1<<fr.F-1))
 }
 
 // SampleFace interpolates face fi of the lightmap at uv.
@@ -456,11 +462,15 @@ func (L *Lighter) Bake0() *Lightmap {
 				}
 				if bt := w.Block(w.Get(x, y, z)); bt != nil && bt.IsPart() {
 					lm.Sub[w.idx(x, y, z)] = int32(len(lm.Faces))
-					for si := range bt.Part {
-						mask, _ := bt.PartMask(si)
-						for f := range 6 {
-							if mask&(1<<f) != 0 {
-								lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f), uint8(si + 1)})
+					v := w.Get(x, y, z)
+					for k := range max(bt.Frames, 1) {
+						ft := &w.Palette[w.FrameOf(v, k)]
+						for si := range ft.Part {
+							mask, _ := ft.PartMask(si)
+							for f := range 6 {
+								if mask&(1<<f) != 0 {
+									lm.Faces = append(lm.Faces, FaceRef{int16(x), int16(y), int16(z), uint8(f), uint8(si + 1), uint8(k)})
+								}
 							}
 						}
 					}

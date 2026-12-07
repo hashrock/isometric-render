@@ -537,7 +537,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 		e.gpu.Upload(gpuKey{b, e.spriteGen}, b.world, b.lm, b.lighter, sp)
 		p.Clip(r, 0, func() {
 			e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
-				Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek()})
+				Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek(), Weather: e.Scene.Weather})
 			e.drawOverlay(p, r)
 		})
 		e.drawHUD(p, r)

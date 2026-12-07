@@ -11,7 +11,9 @@ package main
 //         a part, of the first face of its sub-voxels
 // image3: atlas: per palette entry a row 8 texels tall: textures (8×8 top,
 //         side, bottom), at x=24 the entry's emit/8, gloss and whether it is
-//         a part, and for a part from x=32 two texels per sub-voxel:
+//         a part; at x=25 an animated part's frames, fps×8 and stride, at
+//         x=26 its frame's first face in the cell (16 bits); from x=32 two
+//         texels per sub-voxel:
 //         (material, open faces, faces before it low byte), (high byte);
 //         then the sprite frames
 
@@ -43,6 +45,10 @@ var GlossSun vec3
 var GlintDir vec3
 var SunLum float
 var Time float
+var Weather vec4 // kind (1 rain, 2 snow), amount, layer spacing, first layer
+var WAnchor vec2 // the focus in screen units
+var WScale float // DIPs per screen unit
+var WFocus float // the focus's depth
 
 // sprites, far to near
 var NSpr int
@@ -133,6 +139,25 @@ func albedo(id, kind int, u, v float) vec3 {
 func info(id int) vec3 {
 	c := image3At(vec2(24.5, float(id*8)+0.5))
 	return vec3(c.r*8, c.g, c.b)
+}
+
+// frameOf returns the entry showing now for part v.
+func frameOf(v int) int {
+	a := image3At(vec2(25.5, float(v*8)+0.5))
+	n := int(a.r*255 + 0.5)
+	if n <= 1 {
+		return v
+	}
+	fps := a.g * 255 / 8
+	k := int(floor(Time * fps))
+	k = k - (k/n)*n
+	return v + k*int(a.b*255+0.5)
+}
+
+// frameOffset returns the faces the frames before entry v hold in a cell.
+func frameOffset(v int) int {
+	a := image3At(vec2(26.5, float(v*8)+0.5))
+	return int(a.r*255+0.5) + int(a.g*255+0.5)*256
 }
 
 // subTexel returns the two texels of sub-voxel s of part pid.
@@ -271,6 +296,62 @@ func popBelow(mask, f int) int {
 	return off
 }
 
+// whash: three numbers to three in [0, 1), as engine.whash.
+func whash(p vec3) vec3 {
+	p3 := fract(p * vec3(0.1031, 0.1030, 0.0973))
+	p3 += dot(p3, p3.yxz+33.33)
+	return fract((p3.xxy + p3.yxx) * p3.zyx)
+}
+
+// weather draws rain or snow over col, as engine.WeatherSetup.Apply.
+func weather(col vec3, pos vec2, hitW float) vec3 {
+	if Weather.x < 0.5 {
+		return col
+	}
+	a := WAnchor + (pos-Center)/WScale
+	inv := 1 / max(Exposure, 0.001)
+	amt := Weather.y
+	if Weather.x < 1.5 {
+		col *= 1 - 0.12*amt
+	}
+	for i := 0; i < 12; i++ {
+		k := Weather.w + float(i)
+		if k*Weather.z <= hitW {
+			continue
+		}
+		if Weather.x < 1.5 {
+			aa := a.x - a.y*0.1
+			bb := a.y + Time*7 + k*13.7
+			ci := floor(aa / 0.5)
+			cj := floor(bb / 2.4)
+			h := whash(vec3(ci, cj, k))
+			if h.x < 0.18*amt {
+				lx := aa - (ci+0.2+0.6*h.y)*0.5
+				ly := bb - (cj+0.1+0.5*h.z)*2.4
+				if ly > 0 && ly < 0.9 {
+					wd := max(0.02, 0.9/WScale)
+					al := (1 - smoothstep(wd*0.5, wd, abs(lx))) * 0.6 * ly / 0.9
+					col = mix(col, vec3(0.78, 0.84, 0.95)*inv, al)
+				}
+			}
+		} else {
+			aa := a.x + 0.18*sin(Time*1.2+k*1.7+a.y*0.9)
+			bb := a.y + Time*0.9 + k*13.7
+			ci := floor(aa / 0.6)
+			cj := floor(bb / 0.6)
+			h := whash(vec3(ci, cj, k))
+			if h.x < 0.12*amt {
+				lx := aa - (ci+0.2+0.6*h.y)*0.6
+				ly := bb - (cj+0.2+0.6*h.z)*0.6
+				r := max(0.04, 1.4/WScale)
+				al := (1 - smoothstep(r*0.5, r, length(vec2(lx, ly)))) * 0.9
+				col = mix(col, vec3(1)*inv, al)
+			}
+		}
+	}
+	return col
+}
+
 func Fragment(dst vec4, pos vec2) vec4 {
 	// the line of sight through this pixel: a point on the focus plane, then away from the viewer
 	q := pos - Center
@@ -387,7 +468,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			v := int(voxel(ix, iy, iz).r*255 + 0.5)
 			if v > 0 {
 				if info(v).z > 0.5 {
-					r := subTrace(v, o, d, tc, f, vec3(float(ix), float(iy), float(iz)))
+					pv := frameOf(v)
+					r := subTrace(pv, o, d, tc, f, vec3(float(ix), float(iy), float(iz)))
 					if r.x >= 0 {
 						hit = true
 						sub = int(r.x + 0.5)
@@ -397,7 +479,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 						cy = iy
 						cz = iz
 						hp = o + d*(tc+r.z)
-						subPart = v
+						subPart = pv
 						break
 					}
 				} else {
@@ -468,7 +550,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 				tb := subB(subPart, sub)
 				mask := int(ta.g*255 + 0.5)
 				prefix := int(ta.b*255+0.5) + int(tb.r*255+0.5)*256
-				light = lightIdx(baseIndex(cx, cy, cz)+prefix+popBelow(mask, face), luv.x, luv.y)
+				light = lightIdx(baseIndex(cx, cy, cz)+frameOffset(subPart)+prefix+popBelow(mask, face), luv.x, luv.y)
 			} else {
 				light = lightAt(cx, cy, cz, face, u, v)
 			}
@@ -507,6 +589,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		}
 	} else {
 		col = bg / max(Exposure, 0.001)
+	}
+	if hit {
+		col = weather(col, pos, hdepth+WFocus)
+	} else {
+		col = weather(col, pos, -1e9)
 	}
 
 	// glow around lights

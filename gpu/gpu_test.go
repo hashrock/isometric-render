@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -140,4 +141,85 @@ func shadeWorld(sc *engine.Scene, world *engine.World, lm *engine.Lightmap, L *e
 			r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Sprites: sp, Lighter: L})
 		})
 	}, w, h, 1)
+}
+
+// TestAnimatedParts: a campfire changes between frames, the same in the
+// shader and on the CPU at each time.
+func TestAnimatedParts(t *testing.T) {
+	sc := engine.NewScene(6, 6, 4)
+	sc.World.Fill(0, 0, 0, 5, 5, 0, engine.BStone)
+	fire := sc.World.Named("campfire")
+	sc.World.Set(2, 2, 1, fire)
+	sc.World.Set(3, 3, 1, sc.World.Named("flag"))
+	sc.Camera = engine.Camera{Focus: engine.V(3, 3, 1.5), Zoom: 40}
+	sc.Env.Bloom = 0
+	L := sc.Lighter(engine.QualityDraft)
+	lm := L.Bake()
+	const w, h = 200, 160
+	var prev []byte
+	for i, tm := range []float64{0, 0.13, 0.26} {
+		fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1, Time: tm})
+		var r Renderer
+		r.Upload(lm, L.W, lm, L, nil)
+		got := ui.Render(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
+				r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Lighter: L, Time: tm})
+			})
+		}, w, h, 1)
+		save(fmt.Sprintf("anim-%d-cpu", i), fr.Img)
+		save(fmt.Sprintf("anim-%d-gpu", i), got)
+		var sum float64
+		for j := 0; j < len(got.Pix); j += 4 {
+			for c := range 3 {
+				sum += math.Abs(float64(fr.Img.Pix[j+c]) - float64(got.Pix[j+c]))
+			}
+		}
+		if mean := sum / float64(3*w*h); mean > 4 {
+			t.Fatalf("t=%v: the shader differs from the CPU (mean %.2f)", tm, mean)
+		}
+		if prev != nil && string(prev) == string(fr.Img.Pix) {
+			t.Fatalf("t=%v: the frame did not change", tm)
+		}
+		prev = fr.Img.Pix
+	}
+}
+
+// TestWeather: rain and snow look the same in the shader and on the CPU,
+// and they change the picture.
+func TestWeather(t *testing.T) {
+	sc := engine.TownScene()
+	sc.Camera.Zoom = 11
+	sc.Env.Bloom = 0
+	L := sc.Lighter(engine.QualityDraft)
+	lm := L.Bake()
+	const w, h = 320, 240
+	clear := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1, Time: 1.3})
+	for _, kind := range []string{"rain", "snow"} {
+		wt := engine.Weather{Kind: kind, Amount: 0.8}
+		fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1, Time: 1.3, Weather: wt})
+		var r Renderer
+		r.Upload(lm, L.W, lm, L, nil)
+		got := ui.Render(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
+				r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Lighter: L, Time: 1.3, Weather: wt})
+			})
+		}, w, h, 1)
+		save("weather-"+kind+"-cpu", fr.Img)
+		save("weather-"+kind+"-gpu", got)
+		var sum, ch float64
+		for j := 0; j < len(got.Pix); j += 4 {
+			for c := range 3 {
+				sum += math.Abs(float64(fr.Img.Pix[j+c]) - float64(got.Pix[j+c]))
+				ch += math.Abs(float64(fr.Img.Pix[j+c]) - float64(clear.Img.Pix[j+c]))
+			}
+		}
+		mean, change := sum/float64(3*w*h), ch/float64(3*w*h)
+		t.Logf("%s: shader vs CPU %.2f, change from clear %.2f", kind, mean, change)
+		if mean > 4 {
+			t.Fatalf("%s: the shader differs from the CPU (mean %.2f)", kind, mean)
+		}
+		if change < 1 {
+			t.Fatalf("%s: the weather hardly shows (%.2f)", kind, change)
+		}
+	}
 }

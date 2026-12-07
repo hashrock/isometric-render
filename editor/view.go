@@ -154,6 +154,14 @@ func (e *Editor) rightPanel() {
 				e.SetEnv(envNames[v])
 			}
 		})
+		ui.Text("Weather").Style(small)
+		ui.Segmented(e.weather, "Clear", "Rain", "Snow").Label("Weather")
+		ui.Watch(func() int { return e.weather.Get() }, func(v, prev int) {
+			if v != prev {
+				e.Scene.Weather.Kind = []string{"", "rain", "snow"}[v]
+				e.wake()
+			}
+		})
 		slider := func(label string, sig *ui.Signal[float64], lo, hi float64, apply func(v float64)) {
 			ui.Row().Style(s.Width(s.Fill)).Children(func() {
 				ui.Text(label).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
@@ -310,6 +318,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.insideName.Set("")
 	e.stamp.Set("")
 	e.rot.Set(0)
+	e.weather.Set(int(sc.Weather.Code()))
 	e.iconsChanged()
 	e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	if sc.Camera.Zoom <= 0 {
@@ -406,7 +415,7 @@ func (e *Editor) palette() {
 			groups := map[string][]uint8{}
 			var order []string
 			for i := 1; i < len(pal); i++ {
-				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 {
+				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 || pal[i].Frame != 0 {
 					continue
 				}
 				tag := pal[i].Tags

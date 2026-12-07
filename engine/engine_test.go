@@ -304,3 +304,40 @@ func TestTwoBounces(t *testing.T) {
 		t.Fatalf("the wall's foot is not reddened by the floor: %v", c)
 	}
 }
+
+// TestAnimatedPartText: an animated part goes to text and back with its
+// frames, and FrameAt walks them in time.
+func TestAnimatedPartText(t *testing.T) {
+	w := NewWorld(2, 2, 2)
+	id := w.Named("neon-blink")
+	b := w.Palette[id]
+	if b.Frames != 2 || b.Stride != 4 {
+		t.Fatalf("neon-blink: frames %d stride %d", b.Frames, b.Stride)
+	}
+	if w.Palette[w.FrameOf(w.Named("neon-blink@w"), 1)].Name != "neon-blink@w#1" {
+		t.Fatalf("frame 1 of neon-blink@w is %s", w.Palette[w.FrameOf(w.Named("neon-blink@w"), 1)].Name)
+	}
+	txt := w.PartText(id)
+	d, err := ParsePart(w.Palette, txt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.More) != 1 || d.FPS != 2 || !d.Turn {
+		t.Fatalf("parsed %d more frames at %g fps, turn %v:\n%s", len(d.More), d.FPS, d.Turn, txt)
+	}
+	d.Name = "blink2"
+	if err := w.AddPart(d); err != nil {
+		t.Fatal(err)
+	}
+	n := w.Named("blink2")
+	if string(w.Palette[w.FrameOf(n, 1)].Part) != string(w.Palette[w.FrameOf(id, 1)].Part) {
+		t.Fatal("frame 1 differs after the round trip")
+	}
+	if w.FrameAt(n, 0.1) != 0 || w.FrameAt(n, 0.6) != 1 || w.FrameAt(n, 1.1) != 0 {
+		t.Fatal("FrameAt does not alternate at 2 fps")
+	}
+	// re-adding the same name changes it in place
+	if err := w.AddPart(d); err != nil {
+		t.Fatal(err)
+	}
+}

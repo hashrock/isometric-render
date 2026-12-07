@@ -19,6 +19,13 @@ type BlockType struct {
 	// (indices of plain entries, 0 empty), x fastest then y then z.
 	Part []uint8 `json:"part,omitempty"`
 	Tags string  `json:"tags,omitempty"` // a group for the palette UI
+	// An animated part is several entries in a row, one per frame (each
+	// frame Stride entries after the last, Stride being its count of
+	// turned variants); every frame entry knows Frames, FPS and its Frame.
+	Frames int     `json:"frames,omitempty"`
+	FPS    float64 `json:"fps,omitempty"`
+	Stride int     `json:"stride,omitempty"`
+	Frame  int     `json:"frame,omitempty"`
 
 	partMask   [Sub * Sub * Sub]uint8
 	partPrefix [Sub * Sub * Sub]uint16

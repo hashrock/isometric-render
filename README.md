@@ -56,6 +56,42 @@ go run ./cmd/isocli place scene.json house 3 8 1 e   # 組み部品を東向き�
 go run ./cmd/isocli set scene.json 4 4 1 chair@w     # 部品を西向きに置く
 ```
 
+### 動く部品と天気
+
+部品にはコマ送りのフレームを持たせられます。`fps:` を書き、`frame 1`、`frame 2` … の後に、それぞれの層を同じ形式で続けます。光はフレームごとに焼くので、形が変わっても陰が合います。GPU は時刻に合わせて参照する部品を差し替えるだけなので、動かしても重くなりません。
+
+```text
+name: torch
+tags: animated
+fps: 6                    # 1 秒に 6 コマ
+legend: d=darkwood f=flame l=flame-tip
+layer 0                   # 1 コマ目（layer 1, 2 も同じ柄）
+....
+.d..
+....
+....
+layer 3
+....
+.fl.
+....
+....
+frame 1                   # 2 コマ目: また layer 0 から全部書く
+layer 0
+....
+.d..
+....
+....
+layer 3
+....
+.f..
+.l..
+....
+```
+
+見本の動く部品は、焚き火（campfire）、松明（torch）、点滅するネオン（neon-blink）、はためく旗（flag）、映るテレビ（tv-on）、噴水（fountain）です。どれも Parts タブの「animated」にあります。
+
+天気（晴れ / 雨 / 雪）は、右パネルの Weather で切り替えます。粒は奥行きの層ごとに描き、手前の建物の裏に隠れます。光は焼き直さないので、切り替えは一瞬です。シーンに保存され、PNG の書き出しにも入ります。CLI では `-weather rain` と `-t 1.5`（時刻）を指定できます。
+
 ## エディタ
 
 ```sh

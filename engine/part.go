@@ -1,5 +1,7 @@
 package engine
 
+import "math"
+
 // Parts are components: a palette entry whose shape is a Sub×Sub×Sub grid
 // of materials (other, plain palette entries). Every cell holding the
 // part's index is an instance of it, so editing the part changes them all.
@@ -247,7 +249,7 @@ func (w *World) Material(fr FaceRef) uint8 {
 	if fr.S == 0 || int(v) >= len(w.Palette) || !w.Palette[v].IsPart() {
 		return v
 	}
-	return w.Palette[v].Part[fr.S-1]
+	return w.Palette[w.FrameOf(v, int(fr.K))].Part[fr.S-1]
 }
 
 // NewPart adds a part filled with material m (0 for empty) and returns its
@@ -279,7 +281,46 @@ const MaxPalette = 255
 func (w *World) subHidden(fr FaceRef) bool {
 	sx, sy, sz := SubCoords(int(fr.S) - 1)
 	st := FaceStep[fr.F]
-	return w.FineGet(int(fr.X)*Sub+sx+st[0], int(fr.Y)*Sub+sy+st[1], int(fr.Z)*Sub+sz+st[2]) != 0
+	nx, ny, nz := sx+st[0], sy+st[1], sz+st[2]
+	if nx >= 0 && ny >= 0 && nz >= 0 && nx < Sub && ny < Sub && nz < Sub {
+		// inside the cell: this frame's own sub-voxels
+		v := w.Get(int(fr.X), int(fr.Y), int(fr.Z))
+		return w.Palette[w.FrameOf(v, int(fr.K))].Part[SubIndex(nx, ny, nz)] != 0
+	}
+	return w.FineGet(int(fr.X)*Sub+nx, int(fr.Y)*Sub+ny, int(fr.Z)*Sub+nz) != 0
+}
+
+// FrameOf returns the entry of frame k of the animated part v (v itself
+// when it does not animate).
+func (w *World) FrameOf(v uint8, k int) uint8 {
+	if int(v) >= len(w.Palette) {
+		return v
+	}
+	b := &w.Palette[v]
+	if b.Frames <= 1 || k == b.Frame {
+		return v
+	}
+	id := int(v) + (k-b.Frame)*max(b.Stride, 1)
+	if id <= 0 || id >= len(w.Palette) {
+		return v
+	}
+	return uint8(id)
+}
+
+// FrameAt returns which frame of entry v shows at time t (seconds).
+func (w *World) FrameAt(v uint8, t float64) int {
+	if int(v) >= len(w.Palette) {
+		return 0
+	}
+	b := &w.Palette[v]
+	if b.Frames <= 1 || b.FPS <= 0 {
+		return 0
+	}
+	k := int(math.Floor(t*b.FPS)) % b.Frames
+	if k < 0 {
+		k += b.Frames
+	}
+	return k
 }
 
 // UVAt returns the uv of the face at world point p (on or near it), the
@@ -294,4 +335,37 @@ func (fr FaceRef) UVAt(p Vec3) (float64, float64) {
 	}
 	q = q.Sub(fm[0])
 	return clamp01(q.Dot(fm[1])), clamp01(q.Dot(fm[2]))
+}
+
+// FrameFaceOffset returns, for a frame entry of an animated part, how many
+// lightmap faces the frames before it hold in a cell (0 for others).
+func (w *World) FrameFaceOffset(v uint8) int {
+	b := w.Block(v)
+	if b == nil || b.Frames <= 1 {
+		return 0
+	}
+	off := 0
+	for k := range b.Frame {
+		off += w.Palette[w.FrameOf(v, k)].partFaces
+	}
+	return off
+}
+
+// Animated reports whether the world holds an animated part.
+func (w *World) Animated() bool {
+	var anim [256]bool
+	any := false
+	for i := range w.Palette {
+		if w.Palette[i].Frames > 1 {
+			anim[i], any = true, true
+		}
+	}
+	if any {
+		for _, v := range w.Vox {
+			if anim[v] {
+				return true
+			}
+		}
+	}
+	return false
 }

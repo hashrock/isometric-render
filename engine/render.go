@@ -13,6 +13,8 @@ type RenderOpts struct {
 	SSAA    int     // supersampling factor per axis (1 = none)
 	Outline float64 // strength of the dark lines at silhouettes, 0..1
 	Grid    float64 // strength of a faint grid on top faces, 0..1
+	Time    float64 // seconds, for animated parts and weather
+	Weather Weather
 }
 
 // Frame is a rendered image with the buffers that picking and sprite
@@ -45,7 +47,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 		depth[i] = noDepth
 		face[i] = -1
 	}
-	rasterize(w, lm, &view, iw, ih, depth, face, uv)
+	rasterize(w, lm, &view, iw, ih, depth, face, uv, o.Time)
 
 	hdr := make([]Vec3, iw*ih)
 	bgTop, bgBot := Hex(env.BgTop), Hex(env.BgBottom)
@@ -57,6 +59,8 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 		}
 	}
 	g := newGlossEnv(&env, &view)
+	ws := o.Weather.Setup(&view, w)
+	S := view.Cam.Zoom
 	parallelRows(ih, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			bg := bgTop.Lerp(bgBot, float64(y)/float64(ih))
@@ -65,6 +69,9 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 				fi := face[i]
 				if fi < 0 {
 					hdr[i] = bg.Mul(1 / max(env.Exposure, 1e-3))
+					if ws.Code != 0 {
+						hdr[i] = ws.Apply(hdr[i], (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, math.Inf(-1), S, o.Time, env.Exposure)
+					}
 					continue
 				}
 				fr := lm.Faces[fi]
@@ -95,6 +102,9 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 				if env.Fog > 0 && dmax > dmin {
 					far := 1 - float64((depth[i]-dmin)/(dmax-dmin))
 					c = c.Lerp(bg.Mul(1/max(env.Exposure, 1e-3)), env.Fog*far*far)
+				}
+				if ws.Code != 0 {
+					c = ws.Apply(c, (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, float64(depth[i]), S, o.Time, env.Exposure)
 				}
 				hdr[i] = c
 			}
@@ -171,7 +181,7 @@ func silhouette(depth []float32, w, h, x, y, ss int) float64 {
 }
 
 // rasterize fills the depth, face and uv buffers with every visible face.
-func rasterize(w *World, lm *Lightmap, v *View, iw, ih int, depth []float32, face []int32, uv []float32) {
+func rasterize(w *World, lm *Lightmap, v *View, iw, ih int, depth []float32, face []int32, uv []float32, t float64) {
 	type quad struct {
 		ox, oy, ax, ay, bx, by float64
 		d0, da, db             float64
@@ -184,6 +194,9 @@ func rasterize(w *World, lm *Lightmap, v *View, iw, ih int, depth []float32, fac
 		f := int(fr.F)
 		if FaceNormal[f].Dot(v.D) <= 1e-6 || (fr.S > 0 && w.subHidden(fr)) {
 			continue
+		}
+		if fr.S > 0 && int(fr.K) != w.FrameAt(w.Get(int(fr.X), int(fr.Y), int(fr.Z)), t) {
+			continue // another frame of an animated part
 		}
 		ox, oy, d0 := v.Project(fr.Point(0, 0))
 		ux, uy, du := v.Project(fr.Point(1, 0))

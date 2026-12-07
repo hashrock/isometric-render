@@ -520,3 +520,26 @@ func TestExport(t *testing.T) {
 		t.Fatal("the export panel did not open")
 	}
 }
+
+// TestWeatherToggle: the weather switch reaches the scene and the picture.
+func TestWeatherToggle(t *testing.T) {
+	r := newRig(t, flat())
+	if err := r.tt.Click("Rain"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(3)
+	if r.e.Scene.Weather.Kind != "rain" {
+		t.Fatalf("weather is %q after clicking Rain", r.e.Scene.Weather.Kind)
+	}
+	if r.e.frame == nil || r.e.frame.key.weather.Kind != "rain" {
+		t.Fatal("the picture was not drawn with rain")
+	}
+	r.shot("weather-rain")
+	if err := r.tt.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	if r.e.Scene.Weather.Kind != "" {
+		t.Fatal("Clear did not stop the rain")
+	}
+}

@@ -162,6 +162,14 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 		if !bt.IsPart() {
 			continue
 		}
+		// animation: frames, fps×8, stride; this frame's face offset
+		o2 := img.PixOffset(25, b*8)
+		if bt.Frames > 1 {
+			img.Pix[o2], img.Pix[o2+1], img.Pix[o2+2] = uint8(bt.Frames), uint8(min(math.Round(bt.FPS*8), 255)), uint8(bt.Stride)
+			off := w.FrameFaceOffset(uint8(b))
+			img.Pix[o2+4], img.Pix[o2+5] = uint8(off), uint8(off>>8)
+		}
+		img.Pix[o2+3], img.Pix[o2+7] = 255, 255
 		img.Pix[o+2] = 255
 		for s := range bt.Part {
 			mask, prefix := bt.PartMask(s)
@@ -187,6 +195,7 @@ type Frame struct {
 	Sprites  map[string]*engine.Sprite
 	Lighter  *engine.Lighter // lights the sprites; nil for white
 	Time     float64
+	Weather  engine.Weather
 	Outline  float64
 }
 
@@ -233,6 +242,11 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
 		"SunLum": float32(math.Max(env.SunIntensity*math.Max(sun.Z, 0), 1e-3)), "Time": float32(f.Time),
 	}
+	ws := f.Weather.Setup(&v, w)
+	u["Weather"] = []float32{float32(ws.Code), float32(ws.Amount), float32(ws.Spacing), float32(ws.First)}
+	u["WAnchor"] = []float32{float32(ws.Anchor[0]), float32(ws.Anchor[1])}
+	u["WScale"] = float32(S)
+	u["WFocus"] = float32(ws.FocusDepth)
 	r.sprites(u, &v, f, k, S)
 	r.glows(u, &v, k, S)
 	voxelShader.Draw(p, box, shader.Options{Uniforms: u, Images: [4]*ui.Bitmap{r.vox, r.lm, r.index, r.atlas}})

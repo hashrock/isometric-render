@@ -227,7 +227,7 @@ func RoomScene() *Scene {
 	}
 	s.put(4, 7, 1, "table")
 	s.put(4, 7, 2, "cushion")
-	s.put(7, 7, 1, facing("tv", 3))
+	s.put(7, 7, 1, facing("tv-on", 3))
 	// kitchen
 	s.put(10, 1, 1, "counter")
 	s.put(11, 1, 1, "counter")
@@ -301,6 +301,10 @@ func TownScene() *Scene {
 		s.put(x, 35, 1, "flowers")
 	}
 	s.put(33, 29, 1, facing("bench", 3))
+	s.put(30, 33, 1, "campfire")
+	s.put(34, 31, 1, "torch")
+	s.put(34, 27, 1, "torch")
+	s.put(26, 26, 1, facing("flag", 1))
 	// lamps along the sidewalks
 	for i := 4; i < n; i += 7 {
 		if i > 14 && i < 26 {
@@ -357,6 +361,7 @@ func CityScene() *Scene {
 				s.place("tree", x0+3, y0+7, 1, 0)
 				s.put(x0+8, y0+9, 1, "bench")
 				s.put(x0+6, y0+9, 1, "bench")
+				s.put(x0+6, y0+6, 1, "fountain")
 				s.place("streetlamp", x0+10, y0+10, 1, 0)
 				continue
 			}
@@ -375,6 +380,7 @@ func CityScene() *Scene {
 			s.put(x0+6, y0+12, 1, facing("vending", 0))
 			s.put(x0+12, y0+6, 1, "tree-pot")
 			s.put(x0+5, y0+12, 1, "hydrant")
+			s.put(x0+3, y0+12, 1, facing("neon-blink", 0))
 		}
 	}
 	s.put(14, 15, 1, "cone")

@@ -36,6 +36,10 @@ func moreMaterials() []BlockType {
 		{Name: "lavender", Color: "#cdbbe9", Pattern: "plain", Noise: 0.02},
 		{Name: "paper", Color: "#fbf7ee", Pattern: "plain", Noise: 0.01},
 		{Name: "window", Color: "#8fb8d8", Pattern: "glass", Noise: 0.02, Gloss: 0.3},
+		{Name: "flame", Color: "#ff8a2b", Pattern: "plain", Emit: 4, Radius: 7},
+		{Name: "flame-tip", Color: "#ffd24a", Pattern: "plain", Emit: 5, Radius: -1},
+		{Name: "screen-blue", Color: "#6fa8ff", Pattern: "plain", Emit: 1.4, Radius: -1},
+		{Name: "screen-pink", Color: "#ff8fc8", Pattern: "plain", Emit: 1.4, Radius: -1},
 	}
 }
 
@@ -65,6 +69,8 @@ type partDef struct {
 	name, tags string
 	turn       bool
 	b          *pb
+	frames     []*pb // more frames, for animated parts
+	fps        float64
 }
 
 // libraryParts returns the sample parts, built from the materials of pal.
@@ -90,7 +96,12 @@ func libraryParts(pal []BlockType) []BlockType {
 	)
 	_ = grass
 	var defs []partDef
-	add := func(name, tags string, turn bool, b *pb) { defs = append(defs, partDef{name, tags, turn, b}) }
+	add := func(name, tags string, turn bool, b *pb) {
+		defs = append(defs, partDef{name: name, tags: tags, turn: turn, b: b})
+	}
+	anim := func(name, tags string, turn bool, fps float64, frames ...*pb) {
+		defs = append(defs, partDef{name: name, tags: tags, turn: turn, b: frames[0], frames: frames[1:], fps: fps})
+	}
 
 	// ---- basics: slabs, stairs, posts
 	add("slab-planks", "basic", false, newPB().box(0, 0, 0, 3, 3, 1, planks))
@@ -181,23 +192,48 @@ func libraryParts(pal []BlockType) []BlockType {
 	add("hydrant", "city", false, newPB().box(1, 1, 0, 2, 2, 2, red).box(0, 1, 1, 3, 2, 1, red).set(1, 1, 3, red))
 	add("tree-pot", "city", false, newPB().box(0, 0, 0, 3, 3, 1, concrete).box(1, 1, 1, 2, 2, 1, m("dirt")).box(1, 1, 2, 2, 2, 3, plant))
 
+	// ---- animated
+	flame, tip, sb, sp, water := m("flame"), m("flame-tip"), m("screen-blue"), m("screen-pink"), m("water")
+	logs := func() *pb {
+		return newPB().box(0, 1, 0, 3, 1, 0, wood).box(1, 0, 0, 1, 3, 0, wood).box(2, 3, 0, 3, 3, 0, m("stone")).box(0, 0, 0, 0, 0, 0, m("stone"))
+	}
+	anim("campfire", "animated", false, 8,
+		logs().box(1, 1, 1, 2, 2, 1, flame).set(1, 2, 2, flame).set(2, 1, 2, tip).set(1, 1, 3, tip),
+		logs().box(1, 1, 1, 2, 2, 1, flame).set(2, 2, 2, flame).set(1, 1, 2, tip).set(2, 2, 3, tip),
+		logs().box(1, 1, 1, 2, 2, 1, flame).set(1, 1, 2, flame).set(2, 2, 2, flame).set(2, 1, 3, tip))
+	pole := func() *pb { return newPB().box(1, 1, 0, 1, 1, 2, wood) }
+	anim("torch", "animated", false, 6,
+		pole().set(1, 1, 3, flame).set(2, 1, 3, tip),
+		pole().set(1, 1, 3, flame).set(1, 2, 3, tip),
+		pole().set(1, 1, 3, tip))
+	anim("neon-blink", "animated", true, 2,
+		newPB().box(0, 3, 0, 3, 3, 3, black).box(1, 3, 1, 2, 3, 2, npink).set(0, 3, 3, npink).set(3, 3, 0, npink),
+		newPB().box(0, 3, 0, 3, 3, 3, black).box(1, 3, 1, 2, 3, 2, ncyan))
+	flagPole := func() *pb { return newPB().box(0, 1, 0, 0, 1, 3, metal) }
+	anim("flag", "animated", true, 4,
+		flagPole().box(1, 1, 2, 3, 1, 3, red).set(3, 2, 3, red),
+		flagPole().box(1, 1, 2, 2, 1, 3, red).box(3, 2, 2, 3, 2, 3, red),
+		flagPole().box(1, 1, 2, 1, 1, 3, red).box(2, 2, 2, 3, 2, 3, red))
+	tvOn := func(c uint8) *pb {
+		return newPB().box(1, 1, 0, 2, 2, 0, black).box(0, 1, 1, 3, 1, 3, black).box(0, 2, 1, 3, 2, 3, c)
+	}
+	anim("tv-on", "animated", true, 3, tvOn(sb), tvOn(sp), tvOn(m("screen-blue")).box(1, 2, 2, 2, 2, 2, sp))
+	basin := func() *pb {
+		return newPB().box(0, 0, 0, 3, 3, 0, stone).box(0, 0, 1, 3, 0, 1, stone).box(0, 3, 1, 3, 3, 1, stone).
+			box(0, 0, 1, 0, 3, 1, stone).box(3, 0, 1, 3, 3, 1, stone).box(1, 1, 1, 2, 2, 1, water)
+	}
+	anim("fountain", "animated", false, 6,
+		basin().set(1, 1, 2, water).set(2, 2, 2, water).set(1, 2, 3, water),
+		basin().set(2, 1, 2, water).set(1, 2, 2, water).set(2, 2, 3, water),
+		basin().set(1, 1, 2, water).set(2, 1, 3, water).set(1, 2, 2, water))
+
 	var out []BlockType
 	for _, d := range defs {
-		color := "#999999"
-		for _, v := range d.b.v {
-			if v != 0 {
-				color = pal[v].Color
-				break
-			}
+		pd := PartDef{Name: d.name, Tags: d.tags, Turn: d.turn, Sub: d.b.v, FPS: d.fps}
+		for _, f := range d.frames {
+			pd.More = append(pd.More, f.v)
 		}
-		v := d.b.v
-		for r := range 4 {
-			out = append(out, BlockType{Name: d.name + turns[r], Color: color, Part: append([]uint8(nil), v...), Tags: d.tags})
-			if !d.turn {
-				break
-			}
-			v = TurnPart(v)
-		}
+		out = append(out, pd.entries(pal)...)
 	}
 	return out
 }

@@ -19,6 +19,9 @@ import (
 //	....
 //	layer 1
 //	...
+//	frame 1              # an animated part: more frames, each its layers
+//	layer 0
+//	...
 //
 // Layers go from the bottom (0) up; in a layer the rows go from north
 // (y = 0) to south, the characters from west (x = 0) to east. The front
@@ -28,7 +31,45 @@ import (
 type PartDef struct {
 	Name, Tags string
 	Turn       bool
-	Sub        []uint8
+	Sub        []uint8   // the first frame
+	More       [][]uint8 // further frames of an animated part
+	FPS        float64
+}
+
+// frames returns every frame's sub-voxels.
+func (d PartDef) frames() [][]uint8 { return append([][]uint8{d.Sub}, d.More...) }
+
+// entries lays the part out as palette entries: frame after frame, each
+// with its turned variants.
+func (d PartDef) entries(pal []BlockType) []BlockType {
+	frames := d.frames()
+	stride := 1
+	if d.Turn {
+		stride = 4
+	}
+	color := "#999999"
+	for _, v := range d.Sub {
+		if v != 0 && int(v) < len(pal) {
+			color = pal[v].Color
+			break
+		}
+	}
+	var out []BlockType
+	for k, v := range frames {
+		for r := range stride {
+			name := d.Name + turns[r]
+			if k > 0 {
+				name += fmt.Sprintf("#%d", k)
+			}
+			b := BlockType{Name: name, Color: color, Part: append([]uint8(nil), v...), Tags: d.Tags}
+			if len(frames) > 1 {
+				b.Frames, b.FPS, b.Stride, b.Frame = len(frames), d.FPS, stride, k
+			}
+			out = append(out, b)
+			v = TurnPart(v)
+		}
+	}
+	return out
 }
 
 // ParsePart reads a part from text, with materials named in pal.
@@ -50,6 +91,11 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 			d.Name = strings.TrimSpace(val)
 		case kv && key == "tags":
 			d.Tags = strings.TrimSpace(val)
+		case kv && key == "fps":
+			fmt.Sscanf(strings.TrimSpace(val), "%g", &d.FPS)
+		case strings.HasPrefix(line, "frame"):
+			d.More = append(d.More, make([]uint8, Sub*Sub*Sub))
+			layer = -1
 		case kv && key == "turn":
 			v := strings.TrimSpace(val)
 			d.Turn = v == "yes" || v == "true"
@@ -91,7 +137,11 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 				if !ok {
 					return d, fmt.Errorf("line %d: %q is not in the legend", n+1, c)
 				}
-				d.Sub[SubIndex(x, row, layer)] = id
+				cur := d.Sub
+				if len(d.More) > 0 {
+					cur = d.More[len(d.More)-1]
+				}
+				cur[SubIndex(x, row, layer)] = id
 			}
 			row++
 		}
@@ -102,66 +152,73 @@ func ParsePart(pal []BlockType, text string) (PartDef, error) {
 	return d, nil
 }
 
-// AddPart adds a part and its turned variants to the palette, or, when
-// entries of that name exist, changes them: every placed copy follows.
+// AddPart adds a part (all its frames and turned variants) to the
+// palette, or, when one of that name exists with the same layout, changes
+// it in place: every placed copy follows.
 func (w *World) AddPart(d PartDef) error {
-	color := "#999999"
-	for _, v := range d.Sub {
-		if v != 0 {
-			color = w.Palette[v].Color
-			break
-		}
+	es := d.entries(w.Palette)
+	for i := range es {
+		es[i].build(len(w.Palette) + i)
+		es[i].prepPart()
 	}
-	v := d.Sub
-	for r := range 4 {
-		name := d.Name + turns[r]
-		id := w.Named(name)
-		if id == 0 {
-			if len(w.Palette) >= MaxPalette {
-				return fmt.Errorf("the palette is full")
-			}
-			w.Palette = append(w.Palette, BlockType{Name: name})
-			id = uint8(len(w.Palette) - 1)
+	if id := w.Named(d.Name); id != 0 {
+		old := &w.Palette[id]
+		n := max(old.Frames, 1) * max(old.Stride, 1)
+		if old.Frames <= 1 && w.Named(d.Name+turns[1]) == 0 {
+			n = 1
+		} else if old.Frames <= 1 {
+			n = 4
 		}
-		b := &w.Palette[id]
-		b.Color, b.Tags, b.Part = color, d.Tags, append([]uint8(nil), v...)
-		b.build(int(id))
-		b.prepPart()
-		if !d.Turn {
-			break
+		if n != len(es) || int(id)+n > len(w.Palette) {
+			return fmt.Errorf("part %s exists with %d entries (frames × turns), not %d: give the new one another name", d.Name, n, len(es))
 		}
-		v = TurnPart(v)
+		for i, b := range es {
+			w.Palette[int(id)+i] = b
+		}
+		return nil
 	}
+	if len(w.Palette)+len(es) > MaxPalette {
+		return fmt.Errorf("the palette is full")
+	}
+	w.Palette = append(w.Palette, es...)
 	return nil
 }
 
 // PartText writes part id of the palette as text, its legend made of the
-// first letters of its materials.
+// first letters of its materials, with every frame of an animated part.
 func (w *World) PartText(id uint8) string {
 	b := w.Block(id)
 	if b == nil || !b.IsPart() {
 		return ""
 	}
 	base, _ := SplitTurn(b.Name)
+	id = w.Named(base)
+	b = &w.Palette[id]
+	var frames [][]uint8
+	for k := range max(b.Frames, 1) {
+		frames = append(frames, w.Palette[w.FrameOf(id, k)].Part)
+	}
 	chars := map[uint8]rune{0: '.'}
 	used := map[rune]bool{'.': true}
 	var legend []string
-	for _, m := range b.Part {
-		if _, ok := chars[m]; ok {
-			continue
-		}
-		name := w.Palette[m].Name
-		c := rune(0)
-		for _, r := range name + "abcdefghijklmnopqrstuvwxyz0123456789" {
-			if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-				if !used[r] {
-					c = r
-					break
+	for _, f := range frames {
+		for _, m := range f {
+			if _, ok := chars[m]; ok {
+				continue
+			}
+			name := w.Palette[m].Name
+			c := rune(0)
+			for _, r := range name + "abcdefghijklmnopqrstuvwxyz0123456789" {
+				if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+					if !used[r] {
+						c = r
+						break
+					}
 				}
 			}
+			chars[m], used[c] = c, true
+			legend = append(legend, fmt.Sprintf("%c=%s", c, name))
 		}
-		chars[m], used[c] = c, true
-		legend = append(legend, fmt.Sprintf("%c=%s", c, name))
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "name: %s\n", base)
@@ -171,14 +228,22 @@ func (w *World) PartText(id uint8) string {
 	if w.Named(base+turns[1]) != 0 {
 		sb.WriteString("turn: yes\n")
 	}
+	if b.Frames > 1 {
+		fmt.Fprintf(&sb, "fps: %g\n", b.FPS)
+	}
 	fmt.Fprintf(&sb, "legend: %s\n", strings.Join(legend, " "))
-	for z := range Sub {
-		fmt.Fprintf(&sb, "layer %d\n", z)
-		for y := range Sub {
-			for x := range Sub {
-				sb.WriteRune(chars[b.Part[SubIndex(x, y, z)]])
+	for k, f := range frames {
+		if k > 0 {
+			fmt.Fprintf(&sb, "frame %d\n", k)
+		}
+		for z := range Sub {
+			fmt.Fprintf(&sb, "layer %d\n", z)
+			for y := range Sub {
+				for x := range Sub {
+					sb.WriteRune(chars[f[SubIndex(x, y, z)]])
+				}
+				sb.WriteByte('\n')
 			}
-			sb.WriteByte('\n')
 		}
 	}
 	return sb.String()
