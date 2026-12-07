@@ -21,7 +21,7 @@ var (
 	accent    = s.Hex("#5b8cff")
 	heading   = s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(textDim), s.MarginTop(6))
 	small     = s.Of(s.FontSize(11), s.TextColor(textDim))
-	side      = s.Of(s.Width(232), s.Height(s.Fill), s.Background(panelBg), s.Padding(12), s.Gap(8), s.Overflow(s.Scroll))
+	side      = s.Of(s.Width(252), s.Height(s.Fill), s.Background(panelBg), s.Padding(12), s.Gap(8), s.Overflow(s.Scroll))
 )
 
 // View builds the editor's window content.

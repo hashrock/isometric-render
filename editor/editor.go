@@ -190,6 +190,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.angleTo, e.zoomTo, e.focusTo = s.Camera.Angle, s.Camera.Zoom, s.Camera.Focus
 	e.Scene.Sprites()
 	e.changed()
+	e.dirtyName.Set(false)
 	return e
 }
 

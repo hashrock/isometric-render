@@ -712,7 +712,9 @@ func (e *Editor) drawHUD(p *ui.Painter, r ui.Rect) {
 	}
 	if bt := e.Scene.World.Block(bar[sel]); bt != nil {
 		l := ui.ShapeText(bt.Name, s.FontSize(12), 0)
-		p.Text(l, hb.X+(hb.W-l.Width)/2, hb.Y-l.Height-4, white)
+		lx, ly := hb.X+(hb.W-l.Width)/2, hb.Y-l.Height-10
+		p.Fill(ui.Rect{X: lx - 10, Y: ly - 4, W: l.Width + 20, H: l.Height + 8}, panel, (l.Height+8)/2)
+		p.Text(l, lx, ly, white)
 	}
 	// mode tag
 	tag := toolNames[e.tool.Peek()]
