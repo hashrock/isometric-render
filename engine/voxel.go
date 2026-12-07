@@ -104,10 +104,18 @@ func (b *BlockType) SolidAt(fx, fy, fz int, open uint8) bool {
 	return !(h < b.fluff || lz == m && h < b.bump || shell >= 2 && h < b.chip)
 }
 
+// reliefOn turns material relief on. It is off: every block is a whole
+// cube, the smallest step being a cell; patterns stay as voxel colors.
+const reliefOn = false
+
 // setRelief derives the relief of b from its pattern and name.
 func (b *BlockType) setRelief(seed int) {
 	b.recess = [3][TexSize]uint8{}
-	b.chip, b.bump, b.fluff = 0, 0, 0
+	b.chip, b.bump, b.fluff, b.round = 0, 0, 0, 0
+	b.relief = false
+	if !reliefOn {
+		return
+	}
 	for kind := range 3 {
 		for y := range TexSize {
 			for x := range TexSize {

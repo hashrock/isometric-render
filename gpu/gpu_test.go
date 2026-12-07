@@ -41,7 +41,7 @@ func TestMatchesCPU(t *testing.T) {
 	sc := engine.DemoScene(20)
 	sc.Env.Bloom = 0 // the shader glows differently
 	const w, h = 200, 130
-	sc.Camera.Zoom = 7
+	sc.Camera.Zoom = 7.0 / engine.Scale // the framing of blocks twice as large
 	for _, angle := range []float64{0, 90} {
 		sc.Camera.Angle = angle
 		L := sc.Lighter(engine.QualityDraft)
