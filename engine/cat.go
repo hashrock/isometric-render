@@ -24,9 +24,7 @@ const (
 )
 
 var catColors = [...]color.RGBA{
-	1: {0x34, 0x30, 0x3d, 255}, // fur
-	2: {0xd8, 0xe8, 0x6a, 255}, // eyes
-	3: {0xe0, 0x8a, 0x9c, 255}, // nose, inner ears
+	1: {0x34, 0x30, 0x3d, 255}, // fur: the cat is all black
 }
 
 type catModel [catNX][catNY][catNZ]uint8
@@ -81,19 +79,14 @@ func newCat(f int) *catModel {
 			}
 		}
 	}
-	// muzzle and nose
+	// muzzle
 	m.box(16, 1, 7, 16, 4, 8, 1)
-	m.box(16, 2, 8, 16, 3, 8, 3)
-	// eyes
-	m.box(15, 0, 9, 15, 1, 10, 2)
-	m.box(15, 4, 9, 15, 5, 10, 2)
-	// ears: pointed, pink inside
+	// ears: pointed
 	for _, e := range [][3]int{{-1, 0, 1}, {6, 5, -1}} {
 		y0, y1, in := e[0], e[1], e[2]
 		m.box(11, min(y0, y0+2*in), 13, 12, max(y0, y0+2*in), 13, 1)
 		m.box(11, min(y0, y1), 14, 12, max(y0, y1), 14, 1)
 		m.box(11, y0, 15, 12, y0, 15, 1)
-		m.set(12, y1, 13, 3)
 	}
 	// tail: up from the back, curling forward, swaying as it walks
 	sway := [...]int{0, 1, 0, -1, 0}[f]
@@ -230,9 +223,6 @@ func catSheet() *image.RGBA {
 								shade = 0.4
 							}
 							col := catColors[v]
-							if v == 2 {
-								shade = 1 // eyes shine
-							}
 							acc = acc.Add(Vec3{srgbToLinear(float64(col.R) / 255), srgbToLinear(float64(col.G) / 255), srgbToLinear(float64(col.B) / 255)}.Mul(shade))
 							cov++
 						}
