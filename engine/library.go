@@ -46,11 +46,11 @@ func moreMaterials() []BlockType {
 // pb builds the sub-voxels of a part.
 type pb struct{ v []uint8 }
 
-func newPB() *pb { return &pb{make([]uint8, Sub*Sub*Sub)} }
+func newPB() *pb { return &pb{make([]uint8, legacySub*legacySub*legacySub)} }
 
 // pbScale is how many sub-voxels one unit of box and set spans: the
 // library is drawn on a 4×4×4 grid, refined with fbox and fset.
-const pbScale = Sub / 4
+const pbScale = legacySub / 4
 
 // box fills the cells x0..x1, y0..y1, z0..z1 (inclusive) of the 4×4×4
 // grid.
@@ -67,8 +67,8 @@ func (b *pb) fbox(x0, y0, z0, x1, y1, z1 int, m uint8) *pb {
 	for z := z0; z <= z1; z++ {
 		for y := y0; y <= y1; y++ {
 			for x := x0; x <= x1; x++ {
-				if x >= 0 && y >= 0 && z >= 0 && x < Sub && y < Sub && z < Sub {
-					b.v[SubIndex(x, y, z)] = m
+				if x >= 0 && y >= 0 && z >= 0 && x < legacySub && y < legacySub && z < legacySub {
+					b.v[legacyIndex(x, y, z)] = m
 				}
 			}
 		}

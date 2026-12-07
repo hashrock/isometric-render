@@ -35,12 +35,14 @@ func noise2(x, y float64, seed int) float64 {
 
 // DemoScene builds a small diorama: an island with hills, a pond, trees,
 // a cottage with a lamp, a crystal cave mouth, a hero, a slime and a fire.
-func DemoScene(size int) *Scene {
+func DemoScene(size int) *Scene { s := demoLegacy(size); s.Upgrade(); return s }
+
+func demoLegacy(size int) *Scene {
 	if size <= 0 {
 		size = 32
 	}
 	const hgt = 16
-	s := NewScene(size, size, hgt)
+	s := newLegacyScene(size, size, hgt)
 	w := s.World
 	c := float64(size) / 2
 	for y := range size {
@@ -161,19 +163,9 @@ func DemoScene(size int) *Scene {
 		if i%3 == 2 {
 			leaf = BPink
 		}
-		// a round crown: leaf blocks round off where they show
-		cz := float64(tz+th) + 1
-		for z := tz + th; z <= tz+th+3; z++ {
-			for y := ty - 2; y <= ty+2; y++ {
-				for x := tx - 2; x <= tx+2; x++ {
-					dx, dy, dz := float64(x-tx), float64(y-ty), (float64(z)-cz)*1.25
-					if dx*dx+dy*dy+dz*dz > 5.3+hashf(x, y, z) || w.Solid(x, y, z) {
-						continue
-					}
-					w.Set(x, y, z, leaf)
-				}
-			}
-		}
+		// a round crown, grown in the finer grid (Upgrade)
+		s.crowns = append(s.crowns, crown{c: Vec3{float64(tx) + 0.5, float64(ty) + 0.5, float64(tz+th) + 1.3},
+			r: Vec3{2.4, 2.4, 1.9}, leaf: leaf})
 	}
 	// crystals in the hill
 	for _, p := range [][2]int{{int(c * 0.35), int(c * 0.6)}, {int(c * 0.6), int(c * 0.3)}} {
@@ -199,7 +191,7 @@ func DemoScene(size int) *Scene {
 	put("campfire", "flame", fx, fy, 0, func(e *Entity) { e.Glow = 3; f := false; e.Shadow = &f })
 	s.Lights = append(s.Lights, PointLight{Pos: Vec3{float64(fx) + 0.5, float64(fy) + 0.5, float64(w.Height(fx, fy)) + 0.6},
 		Color: "#ff9a48", Intensity: 6, Radius: 9, Size: 0.3})
-	s.AddLibraryPrefabs()
+	s.addLegacyPrefabs()
 	return s
 }
 

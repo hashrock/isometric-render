@@ -52,7 +52,7 @@ type SpriteFrame struct {
 // LoadSprite reads the asset of def; relative paths are from dir.
 func LoadSprite(def SpriteDef, dir string) (*Sprite, error) {
 	if def.PPU <= 0 {
-		def.PPU = 16
+		def.PPU = 16.0 / Scale
 	}
 	if def.FPS <= 0 {
 		def.FPS = 6

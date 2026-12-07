@@ -8,21 +8,42 @@ package engine
 // and plank gaps sink, edges chip, grass and leaves get ragged.
 
 // voxTexel returns which texture (top, side, bottom) and texel color the
-// voxel at lx, ly, lz of a block: the pattern of its nearest face, the top
-// first, then the sides.
-func voxTexel(lx, ly, lz int) (kind, tx, ty int) {
+// voxel at fine coordinates fx, fy, fz: the pattern of the nearest of its
+// block's faces that show (open, a bit per face; all if none), the top
+// first, then the sides. Textures are TexSize texels across, two blocks:
+// a texel is picked by the voxel's place in the world, so patterns run on
+// across neighboring blocks. Grass-like materials (topRel) take side rows
+// from the top of their own block, so each block has its green lip.
+func voxTexel(fx, fy, fz int, open uint8, topRel bool) (kind, tx, ty int) {
 	const m = Sub - 1
-	dt, db := m-lz, lz
-	dx, dy := min(lx, m-lx), min(ly, m-ly)
+	const t = TexSize - 1
+	if open == 0 {
+		open = 0x3f
+	}
+	lx, ly, lz := fx&m, fy&m, fz&m
+	far := 2 * Sub
+	d := func(f int, v int) int {
+		if open>>f&1 == 1 {
+			return v
+		}
+		return far
+	}
+	dt, db := d(4, m-lz), d(5, lz)
+	dx := min(d(0, m-lx), d(1, lx))
+	dy := min(d(2, m-ly), d(3, ly))
+	row := t - fz&t
+	if topRel {
+		row = m - lz
+	}
 	switch {
 	case dt <= dx && dt <= dy && dt <= db:
-		return texTop, lx, ly
+		return texTop, fx & t, fy & t
 	case dx <= dy && dx <= db:
-		return texSide, ly, m - lz
+		return texSide, fy & t, row
 	case dy <= db:
-		return texSide, lx, m - lz
+		return texSide, fx & t, row
 	}
-	return texBottom, lx, m - ly
+	return texBottom, fx & t, t - fy&t
 }
 
 // vhash is a hash of a voxel's fine coordinates in [0, 1)³.
@@ -31,9 +52,9 @@ func vhash(fx, fy, fz int) (float64, float64, float64) {
 }
 
 // VoxelColor returns the color (linear) of the voxel at fine coordinates
-// fx, fy, fz made of b.
-func (b *BlockType) VoxelColor(fx, fy, fz int) Vec3 {
-	k, tx, ty := voxTexel(fx&(Sub-1), fy&(Sub-1), fz&(Sub-1))
+// fx, fy, fz made of b, in a block whose faces open show.
+func (b *BlockType) VoxelColor(fx, fy, fz int, open uint8) Vec3 {
+	k, tx, ty := voxTexel(fx, fy, fz, open, b.TopRel())
 	_, h, _ := vhash(fx, fy, fz)
 	return b.tex[k][ty*TexSize+tx].Mul(1 + 0.05*(h-0.5))
 }
@@ -66,7 +87,7 @@ func (b *BlockType) SolidAt(fx, fy, fz int, open uint8) bool {
 			on |= 2 << (2 * a)
 		}
 	}
-	for v := on; v != 0; v &= v - 1 {
+	for v := on & open; v != 0; v &= v - 1 {
 		shell++
 	}
 	if on&open == 0 {
@@ -75,7 +96,7 @@ func (b *BlockType) SolidAt(fx, fy, fz int, open uint8) bool {
 	if b.round > 0 && !b.inRound(lx, ly, lz, open) {
 		return false
 	}
-	k, tx, ty := voxTexel(lx, ly, lz)
+	k, tx, ty := voxTexel(fx, fy, fz, open, b.TopRel())
 	if b.recess[k][ty]>>tx&1 == 1 {
 		return false
 	}
@@ -106,7 +127,7 @@ func (b *BlockType) setRelief(seed int) {
 	case "log":
 		b.chip = 0.08
 	case "leaves":
-		b.round = 6
+		b.round = 2
 	}
 	switch b.Name {
 	case "dirt":
@@ -144,8 +165,11 @@ func (b *BlockType) sunk(seed, kind, x, y int) bool {
 	return false
 }
 
-// a block's voxels and its texture texels line up
-const _ = uint(TexSize-Sub) + uint(Sub-TexSize)
+// a texture spans two blocks
+const _ = uint(TexSize-2*Sub) + uint(2*Sub-TexSize)
+
+// TopRel reports whether b's side rows count from its own top.
+func (b *BlockType) TopRel() bool { return b.Pattern == "grass" }
 
 // inRound reports whether voxel lx, ly, lz lies inside the block rounded
 // off at its showing corners and edges: along each axis whose face near

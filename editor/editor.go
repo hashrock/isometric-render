@@ -470,7 +470,7 @@ func (e *Editor) currentBlock() engine.ID { return e.hotbar.Peek()[e.slot.Peek()
 
 func (e *Editor) addLight(p engine.Vec3) {
 	e.checkpoint()
-	e.Scene.Lights = append(e.Scene.Lights, engine.PointLight{Pos: p, Color: e.lightCol.Peek(), Intensity: e.lightInt.Peek(), Radius: 9, Size: 0.3})
+	e.Scene.Lights = append(e.Scene.Lights, engine.PointLight{Pos: p, Color: e.lightCol.Peek(), Intensity: e.lightInt.Peek(), Radius: 9 * engine.Scale, Size: 0.3 * engine.Scale})
 	e.changed()
 }
 
@@ -557,12 +557,12 @@ func (e *Editor) ImportSprite(path string) error {
 		case cfg.Width*4 == cfg.Height*3: // 3×4 frames of a square-ish cell
 			def.Layout = "rpgmaker"
 			def.FPS = 6
-			def.PPU = float64(cfg.Height/4) * 0.8
+			def.PPU = float64(cfg.Height/4) * 0.8 / engine.Scale
 		default:
 			def.Layout = "strip"
 			def.FrameW = cfg.Height
 			def.FPS = 6
-			def.PPU = float64(cfg.Height) * 0.8
+			def.PPU = float64(cfg.Height) * 0.8 / engine.Scale
 		}
 	}
 	if e.Path != "" {

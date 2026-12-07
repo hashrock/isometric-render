@@ -69,10 +69,12 @@ func (e *Editor) toolbar() {
 			m.Item("Town").Subtitle("houses, shops, a park").OnClick(func() { e.LoadScene(engine.Sample("town"), "") })
 			m.Item("City at night").Subtitle("towers of stacked floors").OnClick(func() { e.LoadScene(engine.Sample("city"), "") })
 			m.Item("Empty field").OnClick(func() {
-				sc := engine.NewScene(32, 32, 16)
-				sc.World.Fill(0, 0, 0, 31, 31, 0, engine.BGrass)
+				sc := engine.NewScene(64, 64, 32)
+				sc.World.Fill(0, 0, 0, 63, 63, 0, engine.BDirt)
+				sc.World.Fill(0, 0, 1, 63, 63, 1, engine.BGrass)
 				sc.AddLibraryPrefabs()
-				sc.Camera.Focus.Z = 1
+				sc.Camera.Focus.Z = 2
+				sc.Camera.Zoom = 8
 				e.LoadScene(sc, "")
 			})
 		}).Label("New")
@@ -415,7 +417,7 @@ func (e *Editor) palette() {
 			groups := map[string][]engine.ID{}
 			var order []string
 			for i := 1; i < len(pal); i++ {
-				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 || pal[i].Frame != 0 {
+				if _, r := engine.SplitTurn(pal[i].Name); !pal[i].IsPart() || r != 0 || pal[i].Frame != 0 || pal[i].IsPiece() {
 					continue
 				}
 				tag := pal[i].Tags

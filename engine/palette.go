@@ -50,10 +50,6 @@ const (
 
 // DefaultPalette is the built-in set of blocks, then the library's
 // materials and sample parts.
-func DefaultPalette() []BlockType {
-	p := append(basePalette(), moreMaterials()...)
-	return append(p, libraryParts(p)...)
-}
 
 func basePalette() []BlockType {
 	return []BlockType{

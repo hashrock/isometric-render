@@ -91,7 +91,9 @@ func TestLightIsSoft(t *testing.T) {
 	if corner.Y >= open.Y {
 		t.Fatalf("a concave corner is not darker: %v vs %v", corner, open)
 	}
-	// a lamp lights its surroundings
+	// a lamp lights its surroundings at night
+	s.Env = EnvPreset("night")
+	L = s.Lighter(QualityHigh)
 	s.World.Set(2, 2, 1, BLamp)
 	L2 := s.Lighter(QualityHigh)
 	near := L2.At(V(3.5, 2.5, 1.01), V(0, 0, 1), false)
@@ -258,7 +260,7 @@ kkkk
 	if id == 0 || w.Named("lantern@e") == 0 {
 		t.Fatal("the part or its turns are missing")
 	}
-	if got := w.Palette[id].Part[SubIndex(2, 0, 4)]; ID(got) != w.Named("bulb") {
+	if got := w.Palette[id].Part[SubIndex(1, 0, 2)]; ID(got) != w.Named("bulb") {
 		t.Fatalf("sub-voxel 1,0,2 is %d", got)
 	}
 	// written back and read again, it is the same part
@@ -312,13 +314,14 @@ func TestTwoBounces(t *testing.T) {
 // frames, and FrameAt walks them in time.
 func TestAnimatedPartText(t *testing.T) {
 	w := NewWorld(2, 2, 2)
-	id := w.Named("neon-blink")
+	// a piece of the library's sign: its frames lie 4 turns × 8 pieces apart
+	id := w.Named("neon-blink.0")
 	b := w.Palette[id]
-	if b.Frames != 2 || b.Stride != 4 {
-		t.Fatalf("neon-blink: frames %d stride %d", b.Frames, b.Stride)
+	if b.Frames != 2 || b.Stride != 32 {
+		t.Fatalf("neon-blink.0: frames %d stride %d", b.Frames, b.Stride)
 	}
-	if w.Palette[w.FrameOf(w.Named("neon-blink@w"), 1)].Name != "neon-blink@w#1" {
-		t.Fatalf("frame 1 of neon-blink@w is %s", w.Palette[w.FrameOf(w.Named("neon-blink@w"), 1)].Name)
+	if w.Palette[w.FrameOf(w.Named("neon-blink.0@w"), 1)].Name != "neon-blink.0@w#1" {
+		t.Fatalf("frame 1 of neon-blink.0@w is %s", w.Palette[w.FrameOf(w.Named("neon-blink.0@w"), 1)].Name)
 	}
 	txt := w.PartText(id)
 	d, err := ParsePart(w.Palette, txt)
@@ -347,10 +350,10 @@ func TestAnimatedPartText(t *testing.T) {
 
 // TestGIF: an animated scene exports to a GIF whose frames differ.
 func TestGIF(t *testing.T) {
-	s := NewScene(6, 6, 3)
-	s.World.Fill(0, 0, 0, 5, 5, 0, BStone)
-	s.World.Set(2, 2, 1, s.World.Named("campfire"))
-	s.Camera = Camera{Focus: V(3, 3, 1), Zoom: 20}
+	s := NewScene(12, 12, 6)
+	s.World.Fill(0, 0, 0, 11, 11, 1, BStone)
+	s.Instances = append(s.Instances, Instance{Prefab: "campfire", At: [3]int{4, 4, 2}})
+	s.Camera = Camera{Focus: V(6, 6, 2), Zoom: 10}
 	L := s.Lighter(QualityDraft)
 	lm := L.Bake()
 	frames := AnimFrames(L, lm, Anim{Env: s.Env, Cam: s.Camera, Opts: RenderOpts{W: 120, H: 90, SSAA: 1, Weather: Weather{Kind: "rain"}}, Frames: 6, FPS: 12}, nil)

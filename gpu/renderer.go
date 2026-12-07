@@ -24,7 +24,7 @@ var voxelShader = shader.MustCompile(source)
 const (
 	maxSprites = 32
 	maxGlows   = 24
-	maxBlocks  = 256
+	maxBlocks  = 1 << 16
 	atlasW     = 4096
 )
 
@@ -169,6 +169,9 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 				img.Pix[o3+4] = 255
 			}
 			img.Pix[o3+5] = unit8(round / 8)
+			if bt.TopRel() {
+				img.Pix[o3+6] = 255
+			}
 			img.Pix[o3+7] = 255
 			for k := range 3 {
 				for y := range engine.TexSize {

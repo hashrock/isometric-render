@@ -103,7 +103,7 @@ func (e *Editor) editUpdate(in *game.Input) {
 		e.zoomTo = math.Max(e.zoomTo/1.25, 4)
 	}
 	if _, wy := in.Wheel(); wy != 0 {
-		e.zoomTo = math.Min(math.Max(e.zoomTo*math.Exp(-float64(wy)*0.006), 4), 90)
+		e.zoomTo = math.Min(math.Max(e.zoomTo*math.Exp(-float64(wy)*0.006), 2), 90)
 	}
 	for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
 		if in.Pressed(k) {
@@ -305,11 +305,11 @@ func (e *Editor) begin(button int, space bool, px, py float32) {
 		d.end = d.start
 	case ToolLight:
 		if remove {
-			if !e.removeLightNear(h.point.Add(engine.V(0, 0, 0.8)), 2) {
+			if !e.removeLightNear(h.point.Add(engine.V(0, 0, 0.8*engine.Scale)), 2*engine.Scale) {
 				e.toast("No light here")
 			}
 		} else {
-			e.addLight(h.point.Add(engine.V(0, 0, 0.8)))
+			e.addLight(h.point.Add(engine.V(0, 0, 0.8*engine.Scale)))
 		}
 		d.active = false
 	case ToolSprite:
@@ -412,7 +412,7 @@ func (e *Editor) togglePlay() {
 	e.drag = dragState{}
 	e.playing.Set(true)
 	e.vel = engine.Vec3{}
-	e.focusTo = h.Pos.Add(engine.V(0, 0, 0.8))
+	e.focusTo = h.Pos.Add(engine.V(0, 0, 0.8*engine.Scale))
 	e.toast("Play — WASD to walk, Space to jump, Tab to edit")
 }
 
@@ -424,7 +424,7 @@ func (e *Editor) solidAround(p engine.Vec3, r float64) bool {
 		if x < 0 || y < 0 || x >= w.W || y >= w.D {
 			return true
 		}
-		for z := int(math.Floor(p.Z + 0.01)); z <= int(math.Floor(p.Z+1.5)); z++ {
+		for z := int(math.Floor(p.Z + 0.01)); z <= int(math.Floor(p.Z+1.5*engine.Scale)); z++ {
 			if w.Solid(x, y, z) {
 				return true
 			}
@@ -475,28 +475,35 @@ func (e *Editor) playUpdate(in *game.Input) {
 		e.angleTo += 90
 	}
 	if _, wy := in.Wheel(); wy != 0 {
-		e.zoomTo = math.Min(math.Max(e.zoomTo*math.Exp(-float64(wy)*0.006), 4), 90)
+		e.zoomTo = math.Min(math.Max(e.zoomTo*math.Exp(-float64(wy)*0.006), 2), 90)
 	}
-	const r = 0.22
+	// distances in cells; a character is about two cells across
+	const r = 0.22 * engine.Scale
 	h.Moving = dx != 0 || dy != 0
 	if h.Moving {
 		// screen up is half as tall: walk the same speed on screen both ways
 		dir := v.WorldDir(dx, dy*0.5)
 		h.Facing = math.Atan2(dir.Y, dir.X) * 180 / math.Pi
-		step := dir.Mul(4.2 * dt)
+		step := dir.Mul(4.2 * engine.Scale * dt)
 		for _, mv := range []engine.Vec3{{X: step.X}, {Y: step.Y}} {
 			np := h.Pos.Add(mv)
 			if !e.solidAround(np, r) {
 				h.Pos = np
-			} else if up := np.Add(engine.V(0, 0, 1)); e.onGround && !e.solidAround(up, r) {
-				h.Pos = up // step up a block
+				continue
+			}
+			// step up a cell or two
+			for k := 1; k <= engine.Scale && e.onGround; k++ {
+				if up := np.Add(engine.V(0, 0, float64(k))); !e.solidAround(up, r) {
+					h.Pos = up
+					break
+				}
 			}
 		}
 	}
 	if in.Pressed(ui.KeySpace) && e.onGround {
-		e.vel.Z = 7.5
+		e.vel.Z = 7.5 * engine.Scale
 	}
-	e.vel.Z -= 24 * dt
+	e.vel.Z -= 24 * engine.Scale * dt
 	h.Pos.Z += e.vel.Z * dt
 	g := e.groundUnder(h.Pos, r)
 	e.onGround = false
@@ -510,7 +517,7 @@ func (e *Editor) playUpdate(in *game.Input) {
 	if h.Pos.Z < -20 { // fell off the world
 		h.Pos = engine.V(float64(e.Scene.World.W)/2, float64(e.Scene.World.D)/2, float64(e.Scene.World.H))
 	}
-	e.focusTo = h.Pos.Add(engine.V(0, 0, 0.8))
+	e.focusTo = h.Pos.Add(engine.V(0, 0, 0.8*engine.Scale))
 }
 
 // ----- drawing -----
@@ -737,7 +744,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		c.Circle(x, y, 6)
 		p.StrokePath(&c, 2, s.RGB(255, 255, 255))
 		if tool == ToolLight {
-			x2, y2 := e.toDIP(&v, h.point.Add(engine.V(0, 0, 0.8)))
+			x2, y2 := e.toDIP(&v, h.point.Add(engine.V(0, 0, 0.8*engine.Scale)))
 			p.Line(x, y, x2, y2, 1.5, s.RGB(255, 255, 255))
 			var c2 ui.Path
 			c2.Circle(x2, y2, 6)

@@ -44,7 +44,7 @@ func Thumbnail(w *World, px int) *image.RGBA {
 	cam.Focus = v.OnPlane((minX+maxX)/2, (minY+maxY)/2, cam.Focus.Z)
 	env := EnvPreset("day")
 	env.Bloom, env.Fog = 0, 0
-	L := NewLighter(w, env, nil, Quality{Lattice: 2, SkyRays: 16, SunRays: 2, LampRays: 1, SkyDist: 8})
+	L := NewLighter(w, env, nil, Quality{Lattice: 2, SkyRays: 16, SunRays: 2, LampRays: 1, SkyDist: 16})
 	lm := L.Bake()
 	fr := Render(w, lm, env, cam, RenderOpts{W: px, H: px, SSAA: 2, Outline: 0.3})
 	img := fr.Img

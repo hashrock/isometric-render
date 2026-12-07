@@ -25,7 +25,7 @@ const usage = `isocli — isometric voxel engine CLI
   render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q draft|high|ultra -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4 -weather rain|snow]
            -o out.gif writes an animation: -frames 24 -fps 12
   sheet    scene.json -o out.png   four camera angles × (day, sunset, night) in one image
-  set      scene.json x y z block       (block: name or index, a part turned as chair@e; air removes)
+  set      scene.json x y z block       (block: name or index, a part turned as lantern@e; air removes)
   fill     scene.json x0 y0 z0 x1 y1 z1 block
   light    scene.json add x y z [#color intensity radius] | list | clear
   entity   scene.json add name sprite x y [z] | list | rm name
@@ -111,7 +111,7 @@ func cmdNew(args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
 	out := fs.String("o", "scene.json", "output")
 	preset := fs.String("preset", "demo", "demo|room|town|city|flat|empty")
-	size := fs.Int("size", 32, "world width and depth")
+	size := fs.Int("size", 32, "world width and depth, in pairs of cells (the demo's island scale)")
 	parse(fs, args)
 	var s *engine.Scene
 	switch *preset {
@@ -120,11 +120,17 @@ func cmdNew(args []string) error {
 	case "room", "town", "city":
 		s = engine.Sample(*preset)
 	case "flat":
-		s = engine.NewScene(*size, *size, 16)
-		s.World.Fill(0, 0, 0, *size-1, *size-1, 0, engine.BGrass)
-		s.Camera.Focus.Z = 1
+		n := *size * engine.Scale
+		s = engine.NewScene(n, n, 32)
+		s.World.Fill(0, 0, 0, n-1, n-1, 0, engine.BDirt)
+		s.World.Fill(0, 0, 1, n-1, n-1, 1, engine.BGrass)
+		s.AddLibraryPrefabs()
+		s.Camera.Focus.Z, s.Camera.Zoom = 2, 8
 	default:
-		s = engine.NewScene(*size, *size, 16)
+		n := *size * engine.Scale
+		s = engine.NewScene(n, n, 32)
+		s.AddLibraryPrefabs()
+		s.Camera.Zoom = 8
 	}
 	if err := s.Save(*out); err != nil {
 		return err

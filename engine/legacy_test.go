@@ -1,0 +1,110 @@
+package engine
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// TestLoadVersion1: a file saved when blocks were twice as large loads
+// as the sample it was written from, upgraded.
+func TestLoadVersion1(t *testing.T) {
+	l := townLegacy()
+	w := l.World
+	var rle []byte
+	for i := 0; i < len(w.Vox); {
+		j := i
+		for j < len(w.Vox) && w.Vox[j] == w.Vox[i] && j-i < 255 {
+			j++
+		}
+		rle = append(rle, byte(j-i), byte(w.Vox[i]))
+		i = j
+	}
+	type prefab1 struct {
+		Name     string     `json:"name"`
+		Size     [3]int     `json:"size"`
+		Vox      []uint8    `json:"vox"`
+		Children []Instance `json:"children,omitempty"`
+		Tags     string     `json:"tags,omitempty"`
+	}
+	var pfs []prefab1
+	for _, p := range l.Prefabs {
+		v := make([]uint8, len(p.Vox))
+		for i, x := range p.Vox {
+			v[i] = uint8(x)
+		}
+		pfs = append(pfs, prefab1{p.Name, p.Size, v, p.Children, p.Tags})
+	}
+	f := map[string]any{"version": 1, "size": [3]int{w.W, w.D, w.H}, "palette": w.Palette,
+		"voxels": base64.StdEncoding.EncodeToString(rle), "lights": l.Lights, "env": l.Env, "camera": l.Camera,
+		"sprites": l.Defs, "entities": l.Entities, "prefabs": pfs, "instances": l.Instances}
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "old.json")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an old file has its leaves as blocks; this one, written from the
+	// sample before it grows its crowns, has none
+	want := townLegacy()
+	for _, p := range want.Prefabs {
+		p.crowns = nil
+	}
+	want.Upgrade()
+	gw, _ := got.Build()
+	ww, _ := want.Build()
+	if gw.W != ww.W || gw.H != ww.H || !slices.Equal(gw.Vox, ww.Vox) {
+		t.Fatalf("loaded %d×%d×%d, the sample is %d×%d×%d, or their blocks differ", gw.W, gw.D, gw.H, ww.W, ww.D, ww.H)
+	}
+	if got.Camera != want.Camera || len(got.Lights) != len(want.Lights) || got.Entities[0].Pos != want.Entities[0].Pos {
+		t.Fatal("camera, lights or characters were not scaled like the sample")
+	}
+	// and it saves as version 2 and loads back the same
+	q := filepath.Join(t.TempDir(), "new.json")
+	if err := got.Save(q); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aw, _ := again.Build()
+	if !slices.Equal(aw.Vox, gw.Vox) {
+		t.Fatal("a version 2 round trip changed the blocks")
+	}
+}
+
+// TestUpgradeKeepsLook: the converted grass keeps its green lip on top
+// and is dirt below, and part pieces fit back into the old part.
+func TestUpgradeKeepsLook(t *testing.T) {
+	s := newLegacyScene(2, 2, 2)
+	s.World.Set(0, 0, 0, BGrass)
+	s.World.Set(1, 0, 0, s.World.Named("chair"))
+	s.Upgrade()
+	w := s.World
+	if w.Get(0, 0, 1) != BGrass || w.Get(0, 0, 0) != BDirt {
+		t.Fatalf("grass became %s over %s", w.Palette[w.Get(0, 0, 1)].Name, w.Palette[w.Get(0, 0, 0)].Name)
+	}
+	n := 0
+	for z := range 2 {
+		for y := range 2 {
+			for x := 2; x < 4; x++ {
+				if b := w.Block(w.Get(x, y, z)); b != nil && b.IsPiece() {
+					n++
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("the chair left no pieces")
+	}
+}

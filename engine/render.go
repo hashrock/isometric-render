@@ -218,8 +218,17 @@ func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64)
 		q := pt.Sub(FaceNormal[h.VFace].Mul(1e-4)).Mul(Sub)
 		fx, fy, fz = int(math.Floor(q.X)), int(math.Floor(q.Y)), int(math.Floor(q.Z))
 	}
-	alb := m.VoxelColor(fx, fy, fz)
 	cell := w.idx(cx, cy, cz)
+	open := uint8(0x3f)
+	if h.Sub < 0 || h.Relief {
+		open = 0
+		for f := range 6 {
+			if lm.Index[cell*6+f] >= 0 {
+				open |= 1 << f
+			}
+		}
+	}
+	alb := m.VoxelColor(fx, fy, fz, open)
 	relief := h.Relief
 	var light Vec3
 	fi := int32(-1)

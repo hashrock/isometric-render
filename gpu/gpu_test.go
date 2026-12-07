@@ -146,12 +146,11 @@ func shadeWorld(sc *engine.Scene, world *engine.World, lm *engine.Lightmap, L *e
 // TestAnimatedParts: a campfire changes between frames, the same in the
 // shader and on the CPU at each time.
 func TestAnimatedParts(t *testing.T) {
-	sc := engine.NewScene(6, 6, 4)
-	sc.World.Fill(0, 0, 0, 5, 5, 0, engine.BStone)
-	fire := sc.World.Named("campfire")
-	sc.World.Set(2, 2, 1, fire)
-	sc.World.Set(3, 3, 1, sc.World.Named("flag"))
-	sc.Camera = engine.Camera{Focus: engine.V(3, 3, 1.5), Zoom: 40}
+	sc := engine.NewScene(12, 12, 8)
+	sc.World.Fill(0, 0, 0, 11, 11, 1, engine.BStone)
+	sc.Instances = append(sc.Instances, engine.Instance{Prefab: "campfire", At: [3]int{4, 4, 2}},
+		engine.Instance{Prefab: "flag", At: [3]int{6, 6, 2}})
+	sc.Camera = engine.Camera{Focus: engine.V(6, 6, 3), Zoom: 20}
 	sc.Env.Bloom = 0
 	L := sc.Lighter(engine.QualityDraft)
 	lm := L.Bake()

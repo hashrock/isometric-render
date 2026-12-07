@@ -81,19 +81,40 @@ func facing(name string, dir int) string {
 	return name + [4]string{"", "@e", "@n", "@w"}[dir]
 }
 
-// AddLibraryPrefabs adds the sample prefabs to a scene with the default
-// palette: trees, lamps, houses, shops, tower floors and whole blocks.
+// AddLibraryPrefabs adds the sample prefabs (trees, houses, tower
+// floors, ...) and the pieces of the library's parts to a scene, matching
+// palette entries by name; prefabs the scene already has are kept.
 func (s *Scene) AddLibraryPrefabs() {
+	l := newLegacyScene(1, 1, 1)
+	l.addLegacyPrefabs()
+	l.Upgrade()
+	ids := map[string]ID{}
+	for i, b := range s.World.Palette {
+		ids[b.Name] = ID(i)
+	}
+	for _, p := range l.Prefabs {
+		if s.Prefab(p.Name) != nil {
+			continue
+		}
+		for i, v := range p.Vox {
+			if v != 0 {
+				p.Vox[i] = ids[l.World.Palette[v].Name]
+			}
+		}
+		s.Prefabs = append(s.Prefabs, p)
+	}
+}
+
+// addLegacyPrefabs adds the sample prefabs in the old scale.
+func (s *Scene) addLegacyPrefabs() {
 	// a round tree
 	// leaves round off where they show, so a diamond of leaf blocks
 	// reads as a soft crown over a slim trunk
 	tree := func(name, leaf string) {
 		b := s.newPrefab(name, "nature", 3, 3, 6)
 		b.put(1, 1, 0, "trunk").put(1, 1, 1, "trunk-top")
-		b.put(1, 0, 2, leaf).put(0, 1, 2, leaf).put(2, 1, 2, leaf).put(1, 2, 2, leaf).put(1, 1, 2, leaf)
-		b.fill(0, 0, 3, 2, 2, 3, leaf)
-		b.put(1, 0, 4, leaf).put(0, 1, 4, leaf).put(2, 1, 4, leaf).put(1, 2, 4, leaf).put(1, 1, 4, leaf)
-		b.put(1, 1, 5, leaf)
+		// the crown is grown in the finer grid (Upgrade)
+		b.p.crowns = append(b.p.crowns, crown{c: Vec3{1.5, 1.5, 3.9}, r: Vec3{1.5, 1.5, 2.1}, leaf: s.id(leaf)})
 	}
 	tree("tree", "leaves")
 	tree("tree-pink", "pink")
@@ -180,9 +201,11 @@ func (s *Scene) AddLibraryPrefabs() {
 }
 
 // RoomScene is a cutaway room full of furniture parts.
-func RoomScene() *Scene {
-	s := NewScene(14, 12, 8)
-	s.AddLibraryPrefabs()
+func RoomScene() *Scene { s := roomLegacy(); s.Upgrade(); return s }
+
+func roomLegacy() *Scene {
+	s := newLegacyScene(14, 12, 8)
+	s.addLegacyPrefabs()
 	s.fill(0, 0, 0, 13, 11, 0, "lightwood")
 	s.fill(9, 1, 0, 13, 4, 0, "tile")
 	// back walls: y=0 and x=0, open toward the viewer
@@ -265,10 +288,12 @@ func defaultDefs() []SpriteDef {
 }
 
 // TownScene is a little town: roads, houses, shops, a park.
-func TownScene() *Scene {
+func TownScene() *Scene { s := townLegacy(); s.Upgrade(); return s }
+
+func townLegacy() *Scene {
 	const n = 40
-	s := NewScene(n, n, 14)
-	s.AddLibraryPrefabs()
+	s := newLegacyScene(n, n, 14)
+	s.addLegacyPrefabs()
 	s.fill(0, 0, 0, n-1, n-1, 0, "grass")
 	// a cross of roads with sidewalks
 	road := func(c int) {
@@ -328,10 +353,12 @@ func TownScene() *Scene {
 }
 
 // CityScene is a night city of towers on a grid of streets.
-func CityScene() *Scene {
+func CityScene() *Scene { s := cityLegacy(); s.Upgrade(); return s }
+
+func cityLegacy() *Scene {
 	const n = 48
-	s := NewScene(n, n, 24)
-	s.AddLibraryPrefabs()
+	s := newLegacyScene(n, n, 24)
+	s.addLegacyPrefabs()
 	s.fill(0, 0, 0, n-1, n-1, 0, "asphalt")
 	for _, c := range []int{1, 17, 33} {
 		s.fill(0, c, 0, n-1, c, 0, "road-x")

@@ -7,7 +7,7 @@ import "math"
 // part's index is an instance of it, so editing the part changes them all.
 
 // Sub is the number of sub-voxels along each side of a part.
-const Sub = 8
+const Sub = 4
 
 // SubIndex returns the index of sub-voxel sx, sy, sz in a part.
 func SubIndex(sx, sy, sz int) int { return sx + sy*Sub + sz*Sub*Sub }
@@ -95,8 +95,8 @@ type Hit struct {
 }
 
 // Trace walks the grid from o along unit d up to maxT, into parts, and
-// returns the first solid it meets. skip, if in bounds, is a cell that
-// never counts (a light's own block).
+// returns the first solid it meets. skip, if in bounds, is a cell whose
+// Scale×Scale×Scale box (aligned) never counts: a light's own lamp.
 func (w *World) Trace(o, d Vec3, maxT float64, skip [3]int) Hit {
 	return w.TraceAt(o, d, maxT, skip, 0)
 }
@@ -138,7 +138,7 @@ func (w *World) TraceAt(o, d Vec3, maxT float64, skip [3]int, t float64) Hit {
 		face = faceFrom(entry, [3]int{stepX, stepY, stepZ}[entry])
 	}
 	for {
-		if v := w.Vox[(z*w.D+y)*w.W+x]; v != 0 && !(x == skip[0] && y == skip[1] && z == skip[2]) {
+		if v := w.Vox[(z*w.D+y)*w.W+x]; v != 0 && !(x/Scale == skip[0]>>1 && y/Scale == skip[1]>>1 && z/Scale == skip[2]>>1) {
 			if int(v) >= len(w.Palette) {
 				return Hit{Hit: true, T: tc, Cell: [3]int{x, y, z}, Sub: -1, Face: face, VFace: face, ID: v}
 			}
@@ -352,7 +352,7 @@ func (w *World) NewPart(name string, m ID) ID {
 }
 
 // MaxPalette is how many entries a palette holds, parts included.
-const MaxPalette = 255
+const MaxPalette = 1 << 16
 
 // subHidden reports whether a face of a sub-voxel lies against a solid
 // sub-voxel or block of the next cell, so it can never be seen.
@@ -431,7 +431,7 @@ func (w *World) FrameFaceOffset(v ID) int {
 
 // Animated reports whether the world holds an animated part.
 func (w *World) Animated() bool {
-	var anim [256]bool
+	anim := make([]bool, len(w.Palette))
 	any := false
 	for i := range w.Palette {
 		if w.Palette[i].Frames > 1 {
@@ -440,7 +440,7 @@ func (w *World) Animated() bool {
 	}
 	if any {
 		for _, v := range w.Vox {
-			if anim[v] {
+			if int(v) < len(anim) && anim[v] {
 				return true
 			}
 		}

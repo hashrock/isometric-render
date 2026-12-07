@@ -140,34 +140,70 @@ func aces(x vec3) vec3 {
 
 
 // voxColor returns the color (linear) of the voxel at fine coordinates
-// fx, fy, fz made of id, as engine.BlockType.VoxelColor.
-func voxColor(id, fx, fy, fz int) vec3 {
-	lx := fx - (fx/8)*8
-	ly := fy - (fy/8)*8
-	lz := fz - (fz/8)*8
-	kt := voxTexel(lx, ly, lz)
+// fx, fy, fz made of id in a block whose faces open show, as
+// engine.BlockType.VoxelColor.
+func voxColor(id, fx, fy, fz, open int) vec3 {
+	kt := voxTexel(fx, fy, fz, open, image3At(ent(id, 28, 0)).b > 0.5)
 	c := image3At(ent(id, kt.x*8+kt.y, kt.z))
 	h := whash(vec3(float(fx), float(fy), float(fz)))
 	return srgbToLinear(c.rgb) * (1 + 0.05*(h.y-0.5))
 }
 
+// imod returns a mod n for a >= 0.
+func imod(a, n int) int {
+	return a - (a/n)*n
+}
+
 // voxTexel is engine.voxTexel: the texture (0 top, 1 side, 2 bottom) and
-// texel of the voxel at lx, ly, lz of a block.
-func voxTexel(lx, ly, lz int) ivec3 {
-	dt := 7 - lz
-	db := lz
-	dx := min(lx, 7-lx)
-	dy := min(ly, 7-ly)
+// texel of the voxel at fine coordinates fx, fy, fz of a block (4 voxels
+// across) whose faces open show; textures span two blocks.
+func voxTexel(fx, fy, fz, open int, topRel bool) ivec3 {
+	if open == 0 {
+		open = 63
+	}
+	lx := imod(fx, 4)
+	ly := imod(fy, 4)
+	lz := imod(fz, 4)
+	wx := imod(fx, 8)
+	wy := imod(fy, 8)
+	wz := imod(fz, 8)
+	far := 8
+	dt := far
+	if bit(open, 4) == 1 {
+		dt = 3 - lz
+	}
+	db := far
+	if bit(open, 5) == 1 {
+		db = lz
+	}
+	dx := far
+	if bit(open, 0) == 1 {
+		dx = 3 - lx
+	}
+	if bit(open, 1) == 1 {
+		dx = min(dx, lx)
+	}
+	dy := far
+	if bit(open, 2) == 1 {
+		dy = 3 - ly
+	}
+	if bit(open, 3) == 1 {
+		dy = min(dy, ly)
+	}
+	row := 7 - wz
+	if topRel {
+		row = 3 - lz
+	}
 	if dt <= dx && dt <= dy && dt <= db {
-		return ivec3(0, lx, ly)
+		return ivec3(0, wx, wy)
 	}
 	if dx <= dy && dx <= db {
-		return ivec3(1, ly, 7-lz)
+		return ivec3(1, wy, row)
 	}
 	if dy <= db {
-		return ivec3(1, lx, 7-lz)
+		return ivec3(1, wx, row)
 	}
-	return ivec3(2, lx, 7-ly)
+	return ivec3(2, wx, 7-wy)
 }
 
 // bit returns bit b of v.
@@ -189,39 +225,32 @@ func hasRelief(id int) bool {
 // solidAt is engine.BlockType.SolidAt: whether the voxel at fine
 // coordinates of a block of id with showing faces open is there.
 func solidAt(id, fx, fy, fz, open int) bool {
-	lx := fx - (fx/8)*8
-	ly := fy - (fy/8)*8
-	lz := fz - (fz/8)*8
+	lx := imod(fx, 4)
+	ly := imod(fy, 4)
+	lz := imod(fz, 4)
 	on := 0
-	shell := 0
-	if lx == 7 {
+	if lx == 3 {
 		on += 1
-		shell++
 	} else if lx == 0 {
 		on += 2
-		shell++
 	}
-	if ly == 7 {
+	if ly == 3 {
 		on += 4
-		shell++
 	} else if ly == 0 {
 		on += 8
-		shell++
 	}
-	if lz == 7 {
+	if lz == 3 {
 		on += 16
-		shell++
 	} else if lz == 0 {
 		on += 32
-		shell++
 	}
-	any := false
+	shell := 0
 	for f := 0; f < 6; f++ {
 		if bit(on, f) == 1 && bit(open, f) == 1 {
-			any = true
+			shell++
 		}
 	}
-	if !any {
+	if shell == 0 {
 		return true
 	}
 	// rounded showing corners and edges, as engine.BlockType.inRound
@@ -235,7 +264,7 @@ func solidAt(id, fx, fy, fz, open int) bool {
 			return false
 		}
 	}
-	kt := voxTexel(lx, ly, lz)
+	kt := voxTexel(fx, fy, fz, open, image3At(ent(id, 28, 0)).b > 0.5)
 	i := kt.x*8 + kt.z
 	t := image3At(ent(id, 32+i/3, 0))
 	j := i - (i/3)*3
@@ -250,7 +279,7 @@ func solidAt(id, fx, fy, fz, open int) bool {
 	}
 	p := image3At(ent(id, 27, 0))
 	h := whash(vec3(float(fx), float(fy), float(fz)))
-	if h.x < p.b || (lz == 7 && h.x < p.g) || (shell >= 2 && h.x < p.r) {
+	if h.x < p.b || (lz == 3 && h.x < p.g) || (shell >= 2 && h.x < p.r) {
 		return false
 	}
 	return true
@@ -286,9 +315,9 @@ func borrowLight(cx, cy, cz, f int, hp vec3) vec3 {
 // roundTerm is one axis's share of engine.BlockType.inRound.
 func roundTerm(c, plus, minus int, r float) float {
 	d := -1.0
-	if plus == 1 && c >= 4 {
-		d = float(7-c) + 0.5
-	} else if minus == 1 && c < 4 {
+	if plus == 1 && c >= 2 {
+		d = float(3-c) + 0.5
+	} else if minus == 1 && c < 2 {
 		d = float(c) + 0.5
 	}
 	if d >= 0 && d < r {
@@ -365,18 +394,18 @@ func subB(pid, s int) vec4 {
 	return image3At(ent(pid, 33+(s-r*128)*2, r))
 }
 
-// subTrace walks the 8×8×8 sub-voxels of part pid in the cell at corner,
+// subTrace walks the 4×4×4 sub-voxels of part pid in the cell at corner,
 // entered at ray time tc through face f0. It returns the sub-voxel hit
 // (-1 for none), the face it was entered through, the ray time past tc
 // and the material.
 func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3, relief bool, open int) vec4 {
-	cx := int(corner.x) * 8
-	cy := int(corner.y) * 8
-	cz := int(corner.z) * 8
-	p := (o + d*tc - corner) * 8
-	ix := clamp(int(floor(p.x)), 0, 7)
-	iy := clamp(int(floor(p.y)), 0, 7)
-	iz := clamp(int(floor(p.z)), 0, 7)
+	cx := int(corner.x) * 4
+	cy := int(corner.y) * 4
+	cz := int(corner.z) * 4
+	p := (o + d*tc - corner) * 4
+	ix := clamp(int(floor(p.x)), 0, 3)
+	iy := clamp(int(floor(p.y)), 0, 3)
+	iz := clamp(int(floor(p.z)), 0, 3)
 	sx := 1
 	if d.x < 0 {
 		sx = -1
@@ -407,7 +436,7 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3, relief boo
 	ts := 0.0
 	f := f0
 	for i := 0; i < 24; i++ {
-		s := ix + iy*8 + iz*64
+		s := ix + iy*4 + iz*16
 		m := 0
 		if relief {
 			if solidAt(pid, cx+ix, cy+iy, cz+iz, open) {
@@ -417,7 +446,7 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3, relief boo
 			m = int(subA(pid, s).r*255 + 0.5)
 		}
 		if m > 0 {
-			return vec4(float(s), float(f), ts/8, float(m))
+			return vec4(float(s), float(f), ts/4, float(m))
 		}
 		if tmx < tmy && tmx < tmz {
 			ix += sx
@@ -444,7 +473,7 @@ func subTrace(pid int, o vec3, d vec3, tc float, f0 int, corner vec3, relief boo
 				f = 5
 			}
 		}
-		if ix < 0 || iy < 0 || iz < 0 || ix > 7 || iy > 7 || iz > 7 {
+		if ix < 0 || iy < 0 || iz < 0 || ix > 3 || iy > 3 || iz > 3 {
 			break
 		}
 	}
@@ -755,11 +784,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		u := tuv.x
 		v := tuv.y
 		blk := info(id)
-		fine := floor((hp-faceNormal(face)*0.0001)*8)
+		fine := floor((hp-faceNormal(face)*0.0001)*4)
+		vopen := int(voxel(cx, cy, cz).g*255 + 0.5)
 		if sub >= 0 {
-			fine = corner*8 + vec3(float(sub-(sub/8)*8), float((sub/8)-(sub/64)*8), float(sub/64))
+			fine = corner*4 + vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
+			if !relief {
+				vopen = 63
+			}
 		}
-		alb := voxColor(id, int(fine.x), int(fine.y), int(fine.z))
+		alb := voxColor(id, int(fine.x), int(fine.y), int(fine.z), vopen)
 		if blk.x > 0 {
 			col = alb * blk.x
 		} else {
@@ -783,8 +816,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 					light = lightAt(cx, cy, cz, g, guv.x, guv.y) * 0.7
 				}
 			} else if sub >= 0 {
-				sc := vec3(float(sub-(sub/8)*8), float((sub/8)-(sub/64)*8), float(sub/64))
-				luv := faceUV(lp*8-sc, face)
+				sc := vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
+				luv := faceUV(lp*4-sc, face)
 				ta := subA(subPart, sub)
 				tb := subB(subPart, sub)
 				mask := int(ta.g*255 + 0.5)

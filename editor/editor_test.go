@@ -230,7 +230,7 @@ func TestRotateAndZoom(t *testing.T) {
 
 func TestPlayWalksAndCollides(t *testing.T) {
 	s := flat()
-	s.World.Fill(7, 0, 1, 7, 15, 2, engine.BStone) // a wall two high at x=7
+	s.World.Fill(7, 0, 1, 7, 15, 3, engine.BStone) // a wall three cells high at x=7
 	r := newRig(t, s)
 	r.key(ui.KeyTab)
 	if !r.e.playing.Peek() {
@@ -248,15 +248,15 @@ func TestPlayWalksAndCollides(t *testing.T) {
 	if h.Pos.X <= start.X+1 {
 		t.Fatalf("hero did not walk: %v → %v", start, h.Pos)
 	}
-	if h.Pos.X > 7-0.2 {
+	if h.Pos.X > 7-0.4 {
 		t.Fatalf("hero walked through the wall: %v", h.Pos)
 	}
 	if h.Pos.Z != 1 {
 		t.Fatalf("hero not on the ground: z=%v", h.Pos.Z)
 	}
 	r.shot("play")
-	// a single block is a step: lower the wall and walk over it
-	s.World.Fill(7, 0, 2, 7, 15, 2, engine.BAir)
+	// two cells (what was a block) are a step: lower the wall and walk over it
+	s.World.Fill(7, 0, 3, 7, 15, 3, engine.BAir)
 	r.e.changed()
 	r.tt.KeyPress(0, ui.KeyD)
 	r.tt.KeyPress(0, ui.KeyS)
@@ -384,7 +384,7 @@ func TestCarvePart(t *testing.T) {
 	// placing on a carved floor puts a sub-voxel back, inside the cell
 	r.key(ui.KeyB)
 	r.key(ui.Key4) // planks
-	r.click(engine.V(8.4, 8.4, 1+7.0/engine.Sub), 0)
+	r.click(engine.V(8.4, 8.4, 1+(engine.Sub-1.0)/engine.Sub), 0)
 	planks := 0
 	for _, m := range bt.Part {
 		if engine.ID(m) == engine.BPlanks {
@@ -426,26 +426,47 @@ func TestPrefabs(t *testing.T) {
 	if len(sc.Instances) != 2 || sc.Instances[1].Rot != 1 {
 		t.Fatalf("instances %+v", sc.Instances)
 	}
-	if !r.e.built.Solid(4, 4, 4) || !r.e.built.Solid(10, 4, 4) {
+	// a lamp is 2×2 cells across and 8 tall, its head in the top two
+	head := func(x0 int) int {
+		n := 0
+		for z := 7; z <= 8; z++ {
+			for y := 4; y <= 5; y++ {
+				for x := x0; x <= x0+1; x++ {
+					if r.e.built.Solid(x, y, z) {
+						n++
+					}
+				}
+			}
+		}
+		return n
+	}
+	if head(4) == 0 || head(10) == 0 || !r.e.built.Solid(4, 4, 3) {
 		t.Fatal("the lamps are not in the built world")
 	}
 	// edit one lamp: take off its head; the other loses it too
 	r.e.stamp.Set("")
-	r.hover(engine.V(4.5, 4.5, 2.5))
+	r.hover(engine.V(4.5, 4.5, 3.5))
 	r.key(ui.KeyEnter)
 	if r.e.in.kind != insidePrefab {
 		t.Fatalf("Enter did not open the prefab: %+v", r.e.in)
 	}
-	if !r.e.setCell([3]int{4, 4, 4}, 0) {
-		t.Fatal("could not edit the prefab")
+	for z := 7; z <= 8; z++ {
+		for y := 4; y <= 5; y++ {
+			for x := 4; x <= 5; x++ {
+				r.e.setCell([3]int{x, y, z}, 0)
+			}
+		}
 	}
 	r.e.changed()
-	if r.e.built.Solid(10, 4, 4) {
+	if head(4) != 0 {
+		t.Fatal("could not edit the prefab")
+	}
+	if head(10) != 0 {
 		t.Fatal("the other lamp kept its head")
 	}
 	r.key(ui.KeyEscape)
 	// right click on an instance removes it
-	r.click(engine.V(10.5, 4.5, 2.5), 1)
+	r.click(engine.V(10.5, 4.5, 3.5), 1)
 	if len(sc.Instances) != 1 {
 		t.Fatalf("right click left %d instances", len(sc.Instances))
 	}
@@ -477,13 +498,13 @@ func TestPrefabs(t *testing.T) {
 func TestTurnedParts(t *testing.T) {
 	r := newRig(t, flat())
 	w := r.e.Scene.World
-	chair := w.Named("chair")
+	chair := w.Named("chair.0") // a piece of the library's chair
 	hb := r.e.hotbar.Peek()
 	hb[0] = chair
 	r.e.hotbar.Set(hb)
 	r.key(ui.KeyR)
 	r.click(engine.V(8.5, 8.5, 1), 0)
-	if got := w.Palette[w.Get(8, 8, 1)].Name; got != "chair@w" {
+	if got := w.Palette[w.Get(8, 8, 1)].Name; got != "chair.0@w" {
 		t.Fatalf("placed %q", got)
 	}
 	r.e.palTab.Set(1)

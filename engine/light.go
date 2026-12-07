@@ -63,7 +63,7 @@ type PointLight struct {
 	Size      float64 `json:"size"` // soft shadow source radius
 
 	color Vec3
-	skip  [3]int // a cell that never shadows it (its lamp block)
+	skip  [3]int // a cell whose aligned 2×2×2 box never shadows it (its lamp)
 }
 
 // Quality controls the bake's cost.
@@ -80,11 +80,11 @@ type Quality struct {
 }
 
 var (
-	QualityDraft = Quality{Lattice: 2, SkyRays: 12, SunRays: 2, LampRays: 1, SkyDist: 12}
-	QualityHigh  = Quality{Lattice: 4, SkyRays: 40, SunRays: 8, LampRays: 4, SkyDist: 24}
+	QualityDraft = Quality{Lattice: 1, SkyRays: 12, SunRays: 2, LampRays: 1, SkyDist: 24}
+	QualityHigh  = Quality{Lattice: 2, SkyRays: 40, SunRays: 8, LampRays: 4, SkyDist: 48}
 	// QualityUltra is for pictures to keep: a finer lattice, more rays and
 	// two real bounces. It takes seconds, not milliseconds.
-	QualityUltra = Quality{Lattice: 6, SkyRays: 64, SunRays: 12, LampRays: 6, SkyDist: 32, Bounces: 2}
+	QualityUltra = Quality{Lattice: 3, SkyRays: 64, SunRays: 12, LampRays: 6, SkyDist: 64, Bounces: 2}
 )
 
 // QualityNamed returns the quality called draft, high or ultra (high for
@@ -213,56 +213,89 @@ func NewLighter(w *World, env Env, lights []PointLight, q Quality) *Lighter {
 		pl.color = Hex(pl.Color).Mul(pl.Intensity)
 		pl.skip = [3]int{-1, -1, -1}
 		if pl.Radius <= 0 {
-			pl.Radius = 8
+			pl.Radius = 8 * Scale
 		}
 		L.Lights = append(L.Lights, pl)
+	}
+	// glowing blocks and the glowing voxels of parts give lights, one for
+	// each aligned 2×2×2 box of cells (what was one block): a lamp of
+	// eight small lamp blocks shines as one
+	type glow struct {
+		sum, col Vec3
+		n        int // glowing voxels
+		cells    int
+		emit, r  float64
+		part     bool
+		skip     [3]int
+	}
+	glows := map[[4]int]*glow{}
+	var order [][4]int
+	add := func(x, y, z int, part bool) *glow {
+		k := [4]int{x / Scale, y / Scale, z / Scale, 0}
+		if part {
+			k[3] = 1
+		}
+		g := glows[k]
+		if g == nil {
+			g = &glow{part: part, skip: [3]int{x, y, z}}
+			glows[k] = g
+			order = append(order, k)
+		}
+		return g
 	}
 	for z := range w.H {
 		for y := range w.D {
 			for x := range w.W {
 				b := w.Block(w.Get(x, y, z))
 				if b != nil && b.IsPart() {
-					// one light per part, at the middle of its glowing sub-voxels
-					var sum, col Vec3
-					n := 0
-					emit, r := 0.0, 0.0
+					var g *glow
 					for i, m := range b.Part {
 						mb := w.Block(ID(m))
 						if mb == nil || !mb.Emissive() || mb.Radius < 0 {
 							continue
 						}
+						if g == nil {
+							g = add(x, y, z, true)
+						}
 						sx, sy, sz := SubCoords(i)
-						sum = sum.Add(Vec3{float64(sx) + 0.5, float64(sy) + 0.5, float64(sz) + 0.5}.Mul(1.0 / Sub))
-						col = col.Add(Hex(mb.Color).Mul(mb.Emit))
-						emit, r = max(emit, mb.Emit), max(r, mb.Radius)
-						n++
+						g.sum = g.sum.Add(Vec3{float64(x) + (float64(sx)+0.5)/Sub, float64(y) + (float64(sy)+0.5)/Sub, float64(z) + (float64(sz)+0.5)/Sub})
+						g.col = g.col.Add(Hex(mb.Color).Mul(mb.Emit))
+						g.emit, g.r = max(g.emit, mb.Emit), max(g.r, mb.Radius)
+						g.n++
 					}
-					if n == 0 {
-						continue
-					}
-					k := min(1, math.Sqrt(float64(n)/8)) * 0.9 / float64(n)
-					if r <= 0 {
-						r = 8
-					}
-					L.Lights = append(L.Lights, PointLight{
-						Pos: Vec3{float64(x), float64(y), float64(z)}.Add(sum.Mul(1 / float64(n))), Radius: r * min(1, 0.55+float64(n)/16),
-						Size: 0.2, color: col.Mul(k), skip: [3]int{x, y, z},
-					})
 					continue
 				}
 				if b == nil || !b.Emissive() || b.Radius < 0 {
 					continue
 				}
-				r := b.Radius
-				if r <= 0 {
-					r = 8
-				}
-				L.Lights = append(L.Lights, PointLight{
-					Pos: Vec3{float64(x) + 0.5, float64(y) + 0.5, float64(z) + 0.5}, Radius: r, Size: 0.45,
-					color: Hex(b.Color).Mul(b.Emit * 0.9), skip: [3]int{x, y, z},
-				})
+				g := add(x, y, z, false)
+				g.sum = g.sum.Add(Vec3{float64(x) + 0.5, float64(y) + 0.5, float64(z) + 0.5})
+				g.col = g.col.Add(Hex(b.Color).Mul(b.Emit * 0.9))
+				g.r = max(g.r, b.Radius)
+				g.cells++
 			}
 		}
+	}
+	for _, k := range order {
+		g := glows[k]
+		r := g.r
+		if r <= 0 {
+			r = 8 * Scale
+		}
+		if g.part {
+			// as bright as its glowing voxels: a few make a faint glow
+			kk := min(1, math.Sqrt(float64(g.n)/8)) * 0.9 / float64(g.n)
+			L.Lights = append(L.Lights, PointLight{
+				Pos: g.sum.Mul(1 / float64(g.n)), Radius: r * min(1, 0.55+float64(g.n)/16),
+				Size: 0.2 * Scale, color: g.col.Mul(kk), skip: g.skip,
+			})
+			continue
+		}
+		L.Lights = append(L.Lights, PointLight{
+			Pos: g.sum.Mul(1 / float64(g.cells)), Radius: r, Size: 0.45 * math.Cbrt(float64(g.cells)),
+			// eight cells (a whole old block) shine as one did; one, half
+			color: g.col.Mul(math.Cbrt(float64(g.cells)/(Scale*Scale*Scale)) / float64(g.cells)), skip: g.skip,
+		})
 	}
 	golden := math.Pi * (3 - math.Sqrt(5))
 	for i := range q.SkyRays {
@@ -375,7 +408,7 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 			continue
 		}
 		win := 1 - (d/pl.Radius)*(d/pl.Radius)
-		att := win * win / (1 + 0.35*d*d)
+		att := win * win / (1 + 0.35*d*d/(Scale*Scale))
 		vis := 0
 		for _, o := range L.lampOffs {
 			tgt := pl.Pos.Add(o.Mul(pl.Size))

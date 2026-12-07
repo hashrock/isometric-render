@@ -17,6 +17,8 @@ type Prefab struct {
 	Vox      Cells      `json:"vox"` // x fastest, then y, then z
 	Children []Instance `json:"children,omitempty"`
 	Tags     string     `json:"tags,omitempty"`
+
+	crowns []crown // leaves to grow when upgraded
 }
 
 // Instance places a prefab with its min corner at At, turned Rot quarter
@@ -232,11 +234,15 @@ func (w *World) Named(name string) ID {
 // TurnPart returns the sub-voxels of a part turned a quarter turn
 // counterclockwise.
 func TurnPart(src []uint8) []uint8 {
+	n := 1
+	for n*n*n < len(src) {
+		n++
+	}
 	out := make([]uint8, len(src))
 	for i, m := range src {
-		x, y, z := SubCoords(i)
-		nx, ny := TurnXY(x, y, Sub, Sub, 1)
-		out[SubIndex(nx, ny, z)] = m
+		x, y, z := i%n, i/n%n, i/(n*n)
+		nx, ny := TurnXY(x, y, n, n, 1)
+		out[nx+ny*n+z*n*n] = m
 	}
 	return out
 }

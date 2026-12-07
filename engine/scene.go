@@ -22,6 +22,7 @@ type Scene struct {
 	Dir       string // where relative asset paths start
 
 	sprites map[string]*Sprite
+	crowns  []crown // leaves to grow when upgraded (samples in the old scale)
 }
 
 type sceneFile struct {
@@ -41,7 +42,7 @@ type sceneFile struct {
 
 // NewScene makes an empty scene of the given size with a floor-less world.
 func NewScene(w, d, h int) *Scene {
-	return &Scene{World: NewWorld(w, d, h), Env: EnvPreset("day"),
+	return &Scene{World: NewWorld(w, d, h), Env: EnvPreset("day"), Prefabs: LibraryPieces(),
 		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}}
 }
 
@@ -103,13 +104,23 @@ func Load(path string) (*Scene, error) {
 		return nil, err
 	}
 	pal := f.Palette
+	legacy := f.Version < 2
 	if len(pal) == 0 {
-		pal = DefaultPalette()
+		if legacy {
+			pal = legacyPalette()
+		} else {
+			pal = DefaultPalette()
+		}
 	}
-	PrepPalette(pal)
+	if !legacy {
+		PrepPalette(pal)
+	}
 	s := &Scene{World: &World{W: f.Size[0], D: f.Size[1], H: f.Size[2], Vox: vox, Palette: pal},
 		Lights: f.Lights, Env: f.Env, Camera: f.Camera, Defs: f.Sprites, Entities: f.Entities,
 		Prefabs: f.Prefabs, Instances: f.Instances, Weather: f.Weather}
+	if legacy {
+		s.Upgrade() // blocks were twice as large
+	}
 	s.Dir, _ = filepath.Abs(filepath.Dir(path))
 	return s, nil
 }
