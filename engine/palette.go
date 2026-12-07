@@ -31,13 +31,13 @@ type BlockType struct {
 	partPrefix [Sub * Sub * Sub]uint16
 	partFaces  int
 
-	tex       [3][TexSize * TexSize]Vec3 // top, side, bottom; linear
+	tex [3][TexSize * TexSize]Vec3 // top, side, bottom; linear
 	// relief (see voxel.go)
 	id                int // its index in the palette
 	relief            bool
 	recess            [3][TexSize]uint8
 	chip, bump, fluff float64
-	emitColor Vec3
+	emitColor         Vec3
 }
 
 // Face kinds of a texture.
