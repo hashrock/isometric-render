@@ -205,7 +205,7 @@ func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *e
 	L := s.Lighter(quality(*rf.q))
 	lm := L.Bake()
 	t1 := time.Now()
-	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather})
+	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather, Lights: L.Sources()})
 	t2 := time.Now()
 	sprites, errs := s.Sprites()
 	for _, e := range errs {

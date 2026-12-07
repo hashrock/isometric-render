@@ -15,6 +15,7 @@ type RenderOpts struct {
 	Grid    float64 // strength of a faint grid on top faces, 0..1
 	Time    float64 // seconds, for animated parts and weather
 	Weather Weather
+	Lights  []LightSource // lamps that light rain and snow (Lighter.Sources)
 }
 
 // Frame is a rendered image with the buffers that picking and sprite
@@ -77,6 +78,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 		}
 	}
 	ws := o.Weather.Setup(&view, w)
+	ws.Light(env, o.Lights)
 	S := view.Cam.Zoom
 	parallelRows(ih, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {

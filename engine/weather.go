@@ -1,6 +1,9 @@
 package engine
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // Weather is rain or snow falling over the scene. It is drawn, not baked:
 // changing it costs no light.
@@ -38,6 +41,38 @@ type WeatherSetup struct {
 	W, D  int
 	Focus Vec3
 	ViewD Vec3 // toward the viewer, unit
+
+	// the light a drop catches: from the sky and the sun, and from the
+	// brightest lamps (at most MaxDropLights)
+	Ambient Vec3
+	Lamps   []LightSource
+}
+
+// MaxDropLights is how many lamps light rain and snow.
+const MaxDropLights = 16
+
+// Light sets the light drops catch from env and lamps.
+func (ws *WeatherSetup) Light(env Env, lamps []LightSource) {
+	sun := env.SunDir()
+	ws.Ambient = Hex(env.HorizonColor).Lerp(Hex(env.SkyColor), 0.5).Mul(env.SkyIntensity * 0.9).
+		Add(Hex(env.SunColor).Mul(env.SunIntensity * 0.35 * math.Max(sun.Z, 0)))
+	ls := append([]LightSource(nil), lamps...)
+	sort.Slice(ls, func(i, j int) bool { return ls[i].Color.MaxComp() > ls[j].Color.MaxComp() })
+	ws.Lamps = ls[:min(len(ls), MaxDropLights)]
+}
+
+// dropLight is the light falling on a drop at p.
+func (ws *WeatherSetup) dropLight(p Vec3) Vec3 {
+	c := ws.Ambient
+	for _, l := range ws.Lamps {
+		d := l.Pos.Sub(p).Len()
+		if d >= l.Radius {
+			continue
+		}
+		win := 1 - (d/l.Radius)*(d/l.Radius)
+		c = c.Add(l.Color.Mul(win * win / (1 + 0.35*d*d/(Scale*Scale)) * 4))
+	}
+	return c
 }
 
 // ColumnTops returns, for each column x, y of w (x fastest), the height
@@ -159,12 +194,15 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 	if !math.IsInf(hit, -1) {
 		far = min(max((span-hit)/(2*span), 0), 1)
 	}
+	// the haze is as bright as the sky makes it: dark at night
+	a := ws.Ambient
+	hz := inv * min(1, (0.3*a.X+0.59*a.Y+0.11*a.Z)*exposure/0.69)
 	if ws.Code == 1 {
 		lum := 0.3*c.X + 0.59*c.Y + 0.11*c.Z
 		c = c.Lerp(V(lum, lum, lum), 0.3*amt).Mul(1 - 0.15*amt)
-		c = c.Lerp(V(0.46, 0.5, 0.58).Mul(inv), 0.45*amt*far)
+		c = c.Lerp(V(0.46, 0.5, 0.58).Mul(hz), 0.45*amt*far)
 	} else {
-		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(inv), 0.4*amt*far)
+		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(hz), 0.4*amt*far)
 	}
 	rel0 := p.Sub(ws.Focus).Dot(ws.ViewD)
 	for i := range WeatherLayers {
@@ -173,7 +211,8 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			continue
 		}
 		// the layer's point at this pixel, in the world
-		if ws.covered(p.Add(ws.ViewD.Mul(k*ws.Spacing - ws.FocusDepth - rel0))) {
+		q := p.Add(ws.ViewD.Mul(k*ws.Spacing - ws.FocusDepth - rel0))
+		if ws.covered(q) {
 			continue
 		}
 		near := float64(i) / (WeatherLayers - 1)
@@ -194,7 +233,9 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			}
 			wd := math.Max(0.02, (0.6+0.9*near)/S)
 			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L
-			c = c.Lerp(V(0.8, 0.85, 0.95).Mul(inv), a)
+			// a drop is clear: what lies behind shows through, brightened
+			// by the light it catches
+			c = c.Mul(1 - 0.25*a).Add(ws.dropLight(q).Hadamard(V(0.8, 0.85, 0.95)).Mul(0.55 * a))
 		} else {
 			const cw = 0.6
 			aa := ax + (0.1+0.2*near)*math.Sin(t*1.2+k*1.7+ay*0.9)
@@ -208,7 +249,8 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 			ly := bb - (cj+0.2+0.6*hz)*cw
 			r := math.Max(0.03, (0.9+2*near)/S)
 			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near)
-			c = c.Lerp(V(1, 1, 1).Mul(inv), a)
+			// a flake is lit like a little white ball, a bit see-through
+			c = c.Mul(1 - 0.7*a).Add(ws.dropLight(q).Mul(0.8 * a))
 		}
 	}
 	return c

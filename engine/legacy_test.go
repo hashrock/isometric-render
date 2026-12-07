@@ -114,7 +114,7 @@ func TestUpgradeKeepsLook(t *testing.T) {
 // moment later.
 func TestWeatherFalls(t *testing.T) {
 	for _, kind := range []string{"rain", "snow"} {
-		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, First: 0}
+		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, First: 0, Ambient: V(1, 1, 1)}
 		// the screen column through some drop: brightness down the column at t
 		col := func(tm float64) []float64 {
 			var out []float64

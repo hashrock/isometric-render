@@ -280,6 +280,14 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 	u["WScale"] = float32(S)
 	u["WFocus"] = float32(ws.FocusDepth)
 	u["HMapY"] = float32(r.hmapY)
+	ws.Light(env, r.sources)
+	lp := make([]float32, engine.MaxDropLights*4)
+	lc := make([]float32, engine.MaxDropLights*4)
+	for i, l := range ws.Lamps {
+		lp[i*4], lp[i*4+1], lp[i*4+2], lp[i*4+3] = float32(l.Pos.X), float32(l.Pos.Y), float32(l.Pos.Z), float32(l.Radius)
+		lc[i*4], lc[i*4+1], lc[i*4+2] = float32(l.Color.X), float32(l.Color.Y), float32(l.Color.Z)
+	}
+	u["WAmbient"], u["NWLamp"], u["WLampPos"], u["WLampCol"] = vec(ws.Ambient), len(ws.Lamps), lp, lc
 	r.sprites(u, &v, f, k, S)
 	r.glows(u, &v, k, S)
 	voxelShader.Draw(p, box, shader.Options{Uniforms: u, Images: [4]*ui.Bitmap{r.vox, r.lm, r.index, r.atlas}})

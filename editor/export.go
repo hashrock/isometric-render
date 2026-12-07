@@ -105,7 +105,7 @@ func (e *Editor) export(path string, size, quality int, secs float64) {
 			return frames[0], f.Close()
 		}
 		report(0.92)
-		fr := engine.Render(world, lm, env, cam, engine.RenderOpts{W: w, H: h, SSAA: ssaa, Outline: outline, Time: now, Weather: weather})
+		fr := engine.Render(world, lm, env, cam, engine.RenderOpts{W: w, H: h, SSAA: ssaa, Outline: outline, Time: now, Weather: weather, Lights: L.Sources()})
 		img := image.NewRGBA(fr.Img.Bounds())
 		copy(img.Pix, fr.Img.Pix)
 		engine.Composite(img, fr, L, ents, sprites, now)

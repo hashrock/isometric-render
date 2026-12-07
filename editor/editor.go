@@ -370,7 +370,7 @@ func (e *Editor) tick(pw, ph int, cpu bool) {
 	ssaa := max(1, int(math.Round(2/float64(max(e.scale, 1)))))
 	job := func() {
 		t := time.Now()
-		fr := engine.Render(b.world, b.lm, b.env, key.cam, engine.RenderOpts{W: pw + 2*margin, H: ph + 2*margin, SSAA: ssaa, Outline: key.ol, Time: float64(key.anim) / 12, Weather: key.weather})
+		fr := engine.Render(b.world, b.lm, b.env, key.cam, engine.RenderOpts{W: pw + 2*margin, H: ph + 2*margin, SSAA: ssaa, Outline: key.ol, Time: float64(key.anim) / 12, Weather: key.weather, Lights: b.lighter.Sources()})
 		e.renderMs.Store(time.Since(t).Milliseconds())
 		e.frameRes.Store(&renderResult{key: key, frame: fr, bake: b, margin: margin})
 	}

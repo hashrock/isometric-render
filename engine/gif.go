@@ -29,6 +29,9 @@ func AnimFrames(L *Lighter, lm *Lightmap, a Anim, progress func(done, total int)
 	for i := range n {
 		o := a.Opts
 		o.Time = a.Opts.Time + float64(i)/a.FPS
+		if o.Lights == nil {
+			o.Lights = L.Sources()
+		}
 		fr := Render(L.W, lm, a.Env, a.Cam, o)
 		img := image.NewRGBA(fr.Img.Bounds())
 		copy(img.Pix, fr.Img.Pix)
