@@ -59,54 +59,95 @@ func whash(x, y, z float64) (float64, float64, float64) {
 	return fract((p0 + p1) * p2), fract((p0 + p0) * p1), fract((p1 + p0) * p0)
 }
 
+// amount is how much weather there is, 0.6 when unset.
+func (wt Weather) amount() float64 {
+	if wt.Amount <= 0 {
+		return 0.6
+	}
+	return wt.Amount
+}
+
+// Surface changes the color alb (linear) of a surface in the weather: rain
+// wets everything a little darker, and up-facing surfaces open to the sky
+// (up, open) most; snow settles white on those.
+func (wt Weather) Surface(alb Vec3, up, open bool) Vec3 {
+	amt := wt.amount()
+	switch wt.Code() {
+	case 1:
+		if up && open {
+			return alb.Mul(1 - 0.32*amt)
+		}
+		return alb.Mul(1 - 0.12*amt)
+	case 2:
+		if up && open {
+			return alb.Lerp(V(0.86, 0.88, 0.92), min(1, 1.4*amt)*0.9)
+		}
+	}
+	return alb
+}
+
 // Apply draws the weather over color c (linear, before exposure) at screen
 // units ox, oy from the center, over a surface at depth hit (relative to
-// the focus; -Inf for the sky), at time t. S is pixels per screen unit.
+// the focus, larger nearer; -Inf for the sky), at time t. S is pixels per
+// screen unit. The air thickens with distance (grey-blue in rain, white in
+// snow), and nearer drops fall longer, wider and brighter than far ones.
 func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64) Vec3 {
 	if ws.Code == 0 {
 		return c
 	}
+	amt := ws.Amount
 	ax, ay := ws.Anchor[0]+ox, ws.Anchor[1]+oy
 	hitW := hit + ws.FocusDepth
 	inv := 1 / math.Max(exposure, 1e-3)
+	span := ws.Spacing * WeatherLayers / 2
+	far := 1.0
+	if !math.IsInf(hit, -1) {
+		far = min(max((span-hit)/(2*span), 0), 1)
+	}
 	if ws.Code == 1 {
-		c = c.Mul(1 - 0.12*ws.Amount)
+		lum := 0.3*c.X + 0.59*c.Y + 0.11*c.Z
+		c = c.Lerp(V(lum, lum, lum), 0.3*amt).Mul(1 - 0.15*amt)
+		c = c.Lerp(V(0.46, 0.5, 0.58).Mul(inv), 0.45*amt*far)
+	} else {
+		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(inv), 0.4*amt*far)
 	}
 	for i := range WeatherLayers {
 		k := ws.First + float64(i)
 		if k*ws.Spacing <= hitW {
 			continue
 		}
+		near := float64(i) / (WeatherLayers - 1)
 		if ws.Code == 1 {
-			const cw, ch, L = 0.5, 2.4, 0.9
-			aa := ax - ay*0.1
-			bb := ay - t*7 + k*13.7 // screen y grows downward: drops fall
+			const cw, ch = 0.5, 2.4
+			L := 0.5 + 0.9*near
+			aa := ax - ay*0.12
+			bb := ay - t*7 + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.18*ws.Amount {
+			if hx >= 0.22*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
-			ly := bb - (cj+0.1+0.5*hz)*ch
+			ly := bb - (cj+0.05+0.3*hz)*ch
 			if ly <= 0 || ly >= L {
 				continue
 			}
-			wd := math.Max(0.02, 0.9/S)
-			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * 0.6 * ly / L
-			c = c.Lerp(V(0.78, 0.84, 0.95).Mul(inv), a)
+			wd := math.Max(0.02, (0.6+0.9*near)/S)
+			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L
+			c = c.Lerp(V(0.8, 0.85, 0.95).Mul(inv), a)
 		} else {
 			const cw = 0.6
-			aa := ax + 0.18*math.Sin(t*1.2+k*1.7+ay*0.9)
-			bb := ay - t*0.9 + k*13.7
+			aa := ax + (0.1+0.2*near)*math.Sin(t*1.2+k*1.7+ay*0.9)
+			bb := ay - t*(0.6+0.5*near) + k*13.7
 			ci, cj := math.Floor(aa/cw), math.Floor(bb/cw)
 			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.12*ws.Amount {
+			if hx >= 0.14*amt {
 				continue
 			}
 			lx := aa - (ci+0.2+0.6*hy)*cw
 			ly := bb - (cj+0.2+0.6*hz)*cw
-			r := math.Max(0.04, 1.4/S)
-			a := (1 - smoothstep(r*0.5, r, math.Sqrt(lx*lx+ly*ly))) * 0.9
+			r := math.Max(0.03, (0.9+2*near)/S)
+			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near)
 			c = c.Lerp(V(1, 1, 1).Mul(inv), a)
 		}
 	}

@@ -546,45 +546,91 @@ func weather(col vec3, pos vec2, hitW float) vec3 {
 	a := WAnchor + (pos-Center)/WScale
 	inv := 1 / max(Exposure, 0.001)
 	amt := Weather.y
+	span := Weather.z * 6
+	far := clamp((span-(hitW-WFocus))/(2*span), 0, 1)
 	if Weather.x < 1.5 {
-		col *= 1 - 0.12*amt
+		lum := 0.3*col.r + 0.59*col.g + 0.11*col.b
+		col = mix(col, vec3(lum), 0.3*amt) * (1 - 0.15*amt)
+		col = mix(col, vec3(0.46, 0.5, 0.58)*inv, 0.45*amt*far)
+	} else {
+		col = mix(col, vec3(0.8, 0.83, 0.9)*inv, 0.4*amt*far)
 	}
 	for i := 0; i < 12; i++ {
 		k := Weather.w + float(i)
 		if k*Weather.z <= hitW {
 			continue
 		}
+		near := float(i) / 11
 		if Weather.x < 1.5 {
-			aa := a.x - a.y*0.1
+			L := 0.5 + 0.9*near
+			aa := a.x - a.y*0.12
 			bb := a.y - Time*7 + k*13.7
 			ci := floor(aa / 0.5)
 			cj := floor(bb / 2.4)
 			h := whash(vec3(ci, cj, k))
-			if h.x < 0.18*amt {
+			if h.x < 0.22*amt {
 				lx := aa - (ci+0.2+0.6*h.y)*0.5
-				ly := bb - (cj+0.1+0.5*h.z)*2.4
-				if ly > 0 && ly < 0.9 {
-					wd := max(0.02, 0.9/WScale)
-					al := (1 - smoothstep(wd*0.5, wd, abs(lx))) * 0.6 * ly / 0.9
-					col = mix(col, vec3(0.78, 0.84, 0.95)*inv, al)
+				ly := bb - (cj+0.05+0.3*h.z)*2.4
+				if ly > 0 && ly < L {
+					wd := max(0.02, (0.6+0.9*near)/WScale)
+					al := (1 - smoothstep(wd*0.5, wd, abs(lx))) * (0.2 + 0.5*near) * ly / L
+					col = mix(col, vec3(0.8, 0.85, 0.95)*inv, al)
 				}
 			}
 		} else {
-			aa := a.x + 0.18*sin(Time*1.2+k*1.7+a.y*0.9)
-			bb := a.y - Time*0.9 + k*13.7
+			aa := a.x + (0.1+0.2*near)*sin(Time*1.2+k*1.7+a.y*0.9)
+			bb := a.y - Time*(0.6+0.5*near) + k*13.7
 			ci := floor(aa / 0.6)
 			cj := floor(bb / 0.6)
 			h := whash(vec3(ci, cj, k))
-			if h.x < 0.12*amt {
+			if h.x < 0.14*amt {
 				lx := aa - (ci+0.2+0.6*h.y)*0.6
 				ly := bb - (cj+0.2+0.6*h.z)*0.6
-				r := max(0.04, 1.4/WScale)
-				al := (1 - smoothstep(r*0.5, r, length(vec2(lx, ly)))) * 0.9
+				r := max(0.03, (0.9+2*near)/WScale)
+				al := (1 - smoothstep(r*0.4, r, length(vec2(lx, ly)))) * (0.45 + 0.5*near)
 				col = mix(col, vec3(1)*inv, al)
 			}
 		}
 	}
 	return col
+}
+
+// skyOpen reports whether nothing lies above cell x, y, z.
+func skyOpen(x, y, z int) bool {
+	for i := 1; i < 256; i++ {
+		zz := z + i
+		if zz >= int(Size.z) {
+			return true
+		}
+		v := voxel(x, y, zz)
+		if v.r > 0.001 || v.b > 0.001 {
+			return false
+		}
+	}
+	return true
+}
+
+// wetSnow is engine.Weather.Surface: rain darkens, snow settles on
+// up-facing surfaces open to the sky.
+func wetSnow(alb vec3, up bool, cx, cy, cz int) vec3 {
+	if Weather.x < 0.5 {
+		return alb
+	}
+	amt := Weather.y
+	open := false
+	if up {
+		open = skyOpen(cx, cy, cz)
+	}
+	if Weather.x < 1.5 {
+		if open {
+			return alb * (1 - 0.32*amt)
+		}
+		return alb * (1 - 0.12*amt)
+	}
+	if open {
+		return mix(alb, vec3(0.86, 0.88, 0.92), min(1, 1.4*amt)*0.9)
+	}
+	return alb
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
@@ -796,6 +842,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		if blk.x > 0 {
 			col = alb * blk.x
 		} else {
+			alb = wetSnow(alb, face == 4, cx, cy, cz)
 			light := vec3(0)
 			if relief {
 				open := int(voxel(cx, cy, cz).g*255 + 0.5)
