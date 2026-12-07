@@ -20,7 +20,12 @@ import (
 var (
 	exportSizes     = []string{"1×", "2×", "4K"}
 	exportQualities = []string{"Draft", "High", "Ultra"}
+	exportFormats   = []string{"PNG", "GIF"}
+	gifLengths      = []float64{1, 2, 4} // seconds
 )
+
+// gifFPS is the frame rate of GIF exports.
+const gifFPS = 12.5
 
 // exportSize returns the picture size for a size choice: the viewport's,
 // twice it, or 3840 wide with the viewport's shape.
@@ -38,7 +43,14 @@ func (e *Editor) exportSize(choice int) (int, int) {
 // Export renders the scene as it shows now (camera, light, sprites) to a
 // PNG at path, at a size and quality choice, in the background, with its
 // progress in the toolbar.
-func (e *Editor) Export(path string, size, quality int) {
+func (e *Editor) Export(path string, size, quality int) { e.export(path, size, quality, 0) }
+
+// ExportGIF is Export as a looping GIF of secs seconds from now.
+func (e *Editor) ExportGIF(path string, size, quality int, secs float64) {
+	e.export(path, size, quality, secs)
+}
+
+func (e *Editor) export(path string, size, quality int, secs float64) {
 	w, h := e.exportSize(size)
 	q := []engine.Quality{engine.QualityDraft, engine.QualityHigh, engine.QualityUltra}[quality]
 	ssaa := 2
@@ -65,12 +77,33 @@ func (e *Editor) Export(path string, size, quality int) {
 				case <-stop:
 					return
 				case <-t.C:
-					report(L.Progress() * 0.9)
+					if secs > 0 {
+						report(L.Progress() * 0.5)
+					} else {
+						report(L.Progress() * 0.9)
+					}
 				}
 			}
 		}()
 		lm := L.Bake()
 		close(stop)
+		if secs > 0 {
+			// an animation: the bake is the first half of the work
+			n := max(int(math.Round(secs*gifFPS)), 2)
+			frames := engine.AnimFrames(L, lm, engine.Anim{Env: env, Cam: cam, Entities: ents, Sprites: sprites, Frames: n, FPS: gifFPS,
+				Opts: engine.RenderOpts{W: w, H: h, SSAA: min(ssaa, 2), Outline: outline, Time: now, Weather: weather}},
+				func(done, total int) { report(0.5 + 0.45*float64(done)/float64(total)) })
+			report(0.97)
+			f, err := os.Create(path)
+			if err != nil {
+				return nil, err
+			}
+			if err := engine.WriteGIF(f, frames, gifFPS); err != nil {
+				f.Close()
+				return nil, err
+			}
+			return frames[0], f.Close()
+		}
 		report(0.92)
 		fr := engine.Render(world, lm, env, cam, engine.RenderOpts{W: w, H: h, SSAA: ssaa, Outline: outline, Time: now, Weather: weather})
 		img := image.NewRGBA(fr.Img.Bounds())
@@ -124,7 +157,8 @@ func (e *Editor) exportButton() {
 	})
 	ui.Popover(btn, e.exportOpen, func(panel ui.Element) {
 		ui.Column().Style(s.Width(260), s.Gap(8), s.Padding(4)).Children(func() {
-			ui.Text("Export PNG").Style(s.FontSize(13), s.FontWeight(s.Bold))
+			ui.Text("Export").Style(s.FontSize(13), s.FontWeight(s.Bold))
+			ui.Segmented(e.expFmt, exportFormats...).Label("Export format").Style(s.Width(s.Fill))
 			ui.Text("Size").Style(small)
 			ui.Segmented(e.expSize, exportSizes...).Label("Export size").Style(s.Width(s.Fill))
 			ui.Text("Light quality").Style(small)
@@ -134,18 +168,35 @@ func (e *Editor) exportButton() {
 				note := []string{"quick, the editor's draft light", "the editor's refined light", "finer light, two real bounces: takes a while"}[e.expQ.Get()]
 				return fmt.Sprintf("%d × %d px — %s", w, h, note)
 			}).Style(small)
-			ui.PrimaryButton("Export PNG…").Style(s.Width(s.Fill)).OnClick(func() {
+			ui.Show(func() bool { return e.expFmt.Get() == 1 }, func() {
+				ui.Text("Length").Style(small)
+				ui.Segmented(e.expLen, "1 s", "2 s", "4 s").Label("GIF length").Style(s.Width(s.Fill))
+				ui.Text(func() string {
+					n := int(math.Round(gifLengths[e.expLen.Get()] * gifFPS))
+					return fmt.Sprintf("%d frames, looping: animated parts, weather and sprites move", n)
+				}).Style(small)
+			})
+			ui.PrimaryButton(func() string { return "Export " + exportFormats[e.expFmt.Get()] + "…" }).Label("Export file").Style(s.Width(s.Fill)).OnClick(func() {
 				e.exportOpen.Set(false)
-				name := "scene.png"
-				if e.Path != "" {
-					name = strings.TrimSuffix(filepath.Base(e.Path), filepath.Ext(e.Path)) + ".png"
+				gif := e.expFmt.Peek() == 1
+				ext, kind := ".png", "PNG images"
+				if gif {
+					ext, kind = ".gif", "GIF animations"
 				}
-				p, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export PNG", DefaultPath: name,
-					Filters: []mygo.FileFilter{{Name: "PNG images", Extensions: []string{"png"}}}})
+				name := "scene" + ext
+				if e.Path != "" {
+					name = strings.TrimSuffix(filepath.Base(e.Path), filepath.Ext(e.Path)) + ext
+				}
+				p, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export " + exportFormats[e.expFmt.Peek()], DefaultPath: name,
+					Filters: []mygo.FileFilter{{Name: kind, Extensions: []string{ext[1:]}}}})
 				if err != nil || p == "" {
 					return
 				}
-				e.Export(p, e.expSize.Peek(), e.expQ.Peek())
+				if gif {
+					e.ExportGIF(p, e.expSize.Peek(), e.expQ.Peek(), gifLengths[e.expLen.Peek()])
+				} else {
+					e.Export(p, e.expSize.Peek(), e.expQ.Peek())
+				}
 			})
 		})
 	})

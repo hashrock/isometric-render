@@ -16,5 +16,6 @@ for n in room town city; do
 	go run ./cmd/isocli render out/samples/$n.json -o out/samples/$n.png -w 1000 -h 700
 done
 go run ./cmd/isocli parts -o out/parts.png
+go run ./cmd/isocli render out/samples/town.json -o out/samples/town-rain.gif -w 480 -h 336 -zoom 18 -weather rain -frames 12
 SHOTS=1 go test ./editor/ ./gpu/ >/dev/null
-echo "ok: out/render.png out/sheet.png out/ui.png out/samples/*.png out/parts.png out/test/*.png out/gpu/*.png"
+echo "ok: out/render.png out/sheet.png out/ui.png out/samples/*.png out/samples/town-rain.gif out/parts.png out/test/*.png out/gpu/*.png"

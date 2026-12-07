@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"image/gif"
 	"image/png"
 	"math"
 	"os"
@@ -541,5 +542,37 @@ func TestWeatherToggle(t *testing.T) {
 	r.steps(2)
 	if r.e.Scene.Weather.Kind != "" {
 		t.Fatal("Clear did not stop the rain")
+	}
+}
+
+// TestExportGIF writes a looping GIF of the view, and the panel offers it.
+func TestExportGIF(t *testing.T) {
+	r := newRig(t, flat())
+	r.e.Scene.Weather.Kind = "snow"
+	p := filepath.Join(t.TempDir(), "loop.gif")
+	r.e.ExportGIF(p, 0, 0, 1)
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	g, err := gif.DecodeAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Image) != 13 || g.Image[0].Bounds().Dx() != r.e.viewPx[0] {
+		t.Fatalf("%d frames of %v", len(g.Image), g.Image[0].Bounds())
+	}
+	if err := r.tt.Click("Export…"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	if err := r.tt.Click("GIF"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	r.shot("export-gif-panel")
+	if _, ok := r.tt.Find("GIF length"); !ok {
+		t.Fatal("the GIF length choice did not show")
 	}
 }

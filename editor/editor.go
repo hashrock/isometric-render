@@ -63,6 +63,8 @@ type Editor struct {
 	exportOpen *ui.Signal[bool]
 	expSize    *ui.Signal[int]
 	expQ       *ui.Signal[int]
+	expFmt     *ui.Signal[int]     // 0 PNG, 1 GIF
+	expLen     *ui.Signal[int]     // GIF length choice
 	exporting  *ui.Signal[float64] // progress 0..1, -1 when idle
 	weather    *ui.Signal[int]     // 0 clear, 1 rain, 2 snow
 
@@ -231,6 +233,8 @@ func New(s *engine.Scene, path string) *Editor {
 	e.exportOpen = ui.NewSignal(false)
 	e.expSize = ui.NewSignal(1)
 	e.expQ = ui.NewSignal(1)
+	e.expFmt = ui.NewSignal(0)
+	e.expLen = ui.NewSignal(1)
 	e.exporting = ui.NewSignal(-1.0)
 	e.weather = ui.NewSignal(0)
 	if s.Camera.Zoom <= 0 {

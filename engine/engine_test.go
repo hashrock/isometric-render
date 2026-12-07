@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"image/gif"
 	"math"
 	"path/filepath"
 	"testing"
@@ -339,5 +341,30 @@ func TestAnimatedPartText(t *testing.T) {
 	// re-adding the same name changes it in place
 	if err := w.AddPart(d); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestGIF: an animated scene exports to a GIF whose frames differ.
+func TestGIF(t *testing.T) {
+	s := NewScene(6, 6, 3)
+	s.World.Fill(0, 0, 0, 5, 5, 0, BStone)
+	s.World.Set(2, 2, 1, s.World.Named("campfire"))
+	s.Camera = Camera{Focus: V(3, 3, 1), Zoom: 20}
+	L := s.Lighter(QualityDraft)
+	lm := L.Bake()
+	frames := AnimFrames(L, lm, Anim{Env: s.Env, Cam: s.Camera, Opts: RenderOpts{W: 120, H: 90, SSAA: 1, Weather: Weather{Kind: "rain"}}, Frames: 6, FPS: 12}, nil)
+	var buf bytes.Buffer
+	if err := WriteGIF(&buf, frames, 12); err != nil {
+		t.Fatal(err)
+	}
+	g, err := gif.DecodeAll(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Image) != 6 || g.Delay[0] != 8 {
+		t.Fatalf("%d frames, delay %d", len(g.Image), g.Delay[0])
+	}
+	if bytes.Equal(g.Image[0].Pix, g.Image[2].Pix) {
+		t.Fatal("frames 0 and 2 are the same")
 	}
 }

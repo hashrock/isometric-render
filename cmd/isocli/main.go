@@ -22,7 +22,8 @@ const usage = `isocli — isometric voxel engine CLI
 
   new      -o scene.json [-preset demo|room|town|city|flat|empty] [-size 32]
   info     scene.json
-  render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q draft|high|ultra -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4]
+  render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q draft|high|ultra -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4 -weather rain|snow]
+           -o out.gif writes an animation: -frames 24 -fps 12
   sheet    scene.json -o out.png   four camera angles × (day, sunset, night) in one image
   set      scene.json x y z block       (block: name or index, a part turned as chair@e; air removes)
   fill     scene.json x0 y0 z0 x1 y1 z1 block
@@ -228,12 +229,17 @@ func writePNG(path string, img image.Image) error {
 
 func cmdRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
-	out := fs.String("o", "out/render.png", "output png")
+	out := fs.String("o", "out/render.png", "output png, or gif for an animation")
+	frames := fs.Int("frames", 24, "gif: frames")
+	fps := fs.Float64("fps", 12, "gif: frames per second")
 	rf := addRenderFlags(fs)
 	pos := parse(fs, args)
 	s, _, err := load(pos)
 	if err != nil {
 		return err
+	}
+	if strings.HasSuffix(strings.ToLower(*out), ".gif") {
+		return renderGIF(s, rf, *out, *frames, *fps)
 	}
 	img, _, err := renderScene(s, rf, true)
 	if err != nil {
@@ -241,6 +247,46 @@ func cmdRender(args []string) error {
 	}
 	fmt.Println("wrote", *out)
 	return writePNG(*out, img)
+}
+
+// renderGIF bakes s once and writes frames of its animation as a GIF.
+func renderGIF(s *engine.Scene, rf renderFlags, out string, frames int, fps float64) error {
+	if *rf.env != "" {
+		s.Env = engine.EnvPreset(*rf.env)
+	}
+	if *rf.weather != "" {
+		s.Weather.Kind = strings.TrimPrefix(*rf.weather, "clear")
+	}
+	if *rf.angle >= 0 {
+		s.Camera.Angle = *rf.angle
+	}
+	if *rf.zoom > 0 {
+		s.Camera.Zoom = *rf.zoom
+	}
+	t0 := time.Now()
+	L := s.Lighter(quality(*rf.q))
+	lm := L.Bake()
+	t1 := time.Now()
+	sprites, _ := s.Sprites()
+	imgs := engine.AnimFrames(L, lm, engine.Anim{Env: s.Env, Cam: s.Camera, Entities: s.Entities, Sprites: sprites, Frames: frames, FPS: fps,
+		Opts: engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather}}, nil)
+	t2 := time.Now()
+	if dir := filepath.Dir(out); dir != "" {
+		os.MkdirAll(dir, 0o755)
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	if err := engine.WriteGIF(f, imgs, fps); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Printf("bake %v  %d frames %v  gif %v\nwrote %s\n", t1.Sub(t0).Round(time.Millisecond), frames, t2.Sub(t1).Round(time.Millisecond), time.Since(t2).Round(time.Millisecond), out)
+	return nil
 }
 
 func cmdSheet(args []string) error {
