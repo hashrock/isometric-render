@@ -127,6 +127,8 @@ type Editor struct {
 	baked     *bakeResult    // latest finished bake
 	lastBake  [2]*bakeResult // the latest of each quality (draft, high), for the next to light only what changed
 	baking    atomic.Bool    //
+	quicking  atomic.Bool    // a quick lighting of an edit runs
+	requick   atomic.Bool    // a high bake finished behind the edits: show its light under them
 	hqPending time.Time      // when to start a high quality bake
 	bakeMs    atomic.Int64   //
 	renderMs  atomic.Int64   //
@@ -164,6 +166,9 @@ type bakeResult struct {
 	lighter *engine.Lighter
 	env     engine.Env
 	high    bool
+	// quick: the edit shown at once, its new faces lit and the others
+	// with their light from the last high bake, until that catches up
+	quick bool
 }
 
 type renderKey struct {
@@ -299,7 +304,57 @@ func (e *Editor) changed() {
 	if e.dirtyName != nil {
 		e.dirtyName.Set(true)
 	}
-	e.kickBake(e.highAtOnce())
+	e.relight()
+}
+
+// relight lights the current state: an edit at once from the last high
+// bake (kickQuick) while a high bake of what it changed runs or waits
+// for the one running; else a bake, a draft first.
+func (e *Editor) relight() {
+	if e.highAtOnce() {
+		e.kickQuick()
+		e.kickBake(true)
+		return
+	}
+	e.kickBake(false)
+}
+
+// kickQuick shows the current state at once, lit from the last high
+// bake: never waiting for a bake that runs.
+func (e *Editor) kickQuick() {
+	e.mu.Lock()
+	gen, prev := e.gen, e.lastBake[1]
+	e.mu.Unlock()
+	if prev == nil {
+		return
+	}
+	if !e.Sync && !e.quicking.CompareAndSwap(false, true) {
+		return // the next frame tries again
+	}
+	w := e.built.Clone()
+	env := e.Scene.Env
+	lights := append([]engine.PointLight(nil), e.Scene.Lights...)
+	run := func() {
+		L := engine.NewLighter(w, env, lights, engine.QualityHigh)
+		if L.Affected(prev.lighter) == nil {
+			return // all of it changes: the bake does it
+		}
+		lm := L.Rebake(prev.lm, func(engine.FaceRef) bool { return false })
+		e.mu.Lock()
+		if b := e.baked; b == nil || gen > b.gen || gen == b.gen && b.quick {
+			e.baked = &bakeResult{gen: gen, world: w, lm: lm, lighter: L, env: env, quick: true}
+		}
+		e.mu.Unlock()
+	}
+	if e.Sync {
+		run()
+		return
+	}
+	go func() {
+		defer e.quicking.Store(false)
+		run()
+		e.wake()
+	}()
 }
 
 // highAtOnce reports whether an edit can be lit at high quality at once:
@@ -362,17 +417,6 @@ func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.
 	var lm *engine.Lightmap
 	if prev != nil {
 		dirty := L.Affected(prev.lighter)
-		if high && dirty != nil {
-			// first show the edit at once: new faces lit, the others
-			// with their light from before; their new light follows
-			quick := L.Rebake(prev.lm, func(engine.FaceRef) bool { return false })
-			e.mu.Lock()
-			if e.baked == nil || gen > e.baked.gen {
-				e.baked = &bakeResult{gen: gen, world: w, lm: quick, lighter: L, env: env}
-			}
-			e.mu.Unlock()
-			e.wake()
-		}
 		// light again only what the changes since reach
 		lm = L.Rebake(prev.lm, dirty)
 	} else {
@@ -384,6 +428,8 @@ func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.
 	e.lastBake[qi] = res
 	if e.baked == nil || gen > e.baked.gen || (gen == e.baked.gen && high) {
 		e.baked = res
+	} else if high && e.baked.quick {
+		e.requick.Store(true) // newer edits show over older light
 	}
 	e.mu.Unlock()
 }
@@ -397,7 +443,11 @@ func (e *Editor) tick(pw, ph int, cpu bool) {
 		log.Printf("tick %dx%d gen=%d baked=%v baking=%v rendering=%v frame=%v res=%v", pw, ph, gen, b != nil, e.baking.Load(), e.rendering.Load(), e.frame != nil, e.frameRes.Load() != nil)
 	}
 	if b == nil || b.gen < gen {
-		e.kickBake(e.highAtOnce())
+		e.relight()
+	} else if e.requick.Swap(false) {
+		e.kickQuick()
+	} else if b.quick {
+		e.kickBake(true) // its high bake, once the one running is done
 	} else if !b.high && e.quality.Peek() {
 		// refine once things are still
 		if e.hqPending.IsZero() {
