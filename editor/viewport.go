@@ -122,11 +122,25 @@ func (e *Editor) editUpdate(in *game.Input) {
 	if in.Pressed(ui.KeyG) {
 		e.planeMode.Set(!e.planeMode.Peek())
 	}
-	if in.Pressed(ui.KeyBracketRight) || in.Pressed(ui.KeyPageUp) {
+	if e.onPartStage() {
+		// on a part's stage the brackets cut its layers, , and . step frames
+		if in.Pressed(ui.KeyBracketRight) {
+			e.setCut(e.stage.cutOf() + 1)
+		}
+		if in.Pressed(ui.KeyBracketLeft) {
+			e.setCut(e.stage.cutOf() - 1)
+		}
+		if in.Pressed(ui.KeyComma) {
+			e.stepFrame(-1)
+		}
+		if in.Pressed(ui.KeyPeriod) {
+			e.stepFrame(1)
+		}
+	} else if in.Pressed(ui.KeyBracketRight) || in.Pressed(ui.KeyPageUp) {
 		e.layer.Set(min(e.layer.Peek()+1, e.Scene.World.H-1))
 		e.planeMode.Set(true)
 	}
-	if in.Pressed(ui.KeyBracketLeft) || in.Pressed(ui.KeyPageDown) {
+	if !e.onPartStage() && (in.Pressed(ui.KeyBracketLeft) || in.Pressed(ui.KeyPageDown)) {
 		e.layer.Set(max(e.layer.Peek()-1, 0))
 		e.planeMode.Set(true)
 	}
@@ -732,6 +746,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		c := e.in.cell
 		lo := engine.V(float64(c[0]), float64(c[1]), float64(c[2]))
 		e.wireBoxV(p, &v, lo, lo.Add(engine.V(1, 1, 1)), s.RGB(255, 200, 90), 2)
+		e.drawPartAids(p, &v)
 	case insidePrefab:
 		in := e.Scene.Instances[e.in.inst]
 		if pf := e.Scene.Prefab(in.Prefab); pf != nil {

@@ -191,6 +191,7 @@ func (e *Editor) leftPanel() {
 					{"1–9", "hotbar"}, {"Q / E", "rotate view"},
 					{"R", "turn the part or prefab"},
 					{"Enter", "edit inside a part / prefab"},
+					{"[ ]  , .", "part stage: layers, frames"},
 					{"Pick + drag", "make a prefab"},
 					{"WASD", "pan"}, {"Wheel / + −", "zoom"},
 					{"Space+drag", "pan"},
@@ -250,6 +251,7 @@ func (e *Editor) bindSettings() {
 func (e *Editor) rightPanel() {
 	e.bindSettings()
 	ui.Column().Style(side).Children(func() {
+		ui.Show(e.stagePart.Get, func() { e.partPanel() })
 		section("sun", "SKY", func() {
 			tiles([]tileItem{{"sun", "Day"}, {"sunset", "Dusk"}, {"moon", "Night"}, {"cloud", "Grey"}},
 				func() int { return slices.Index(envNames, e.envName.Get()) },
@@ -334,10 +336,10 @@ func (e *Editor) frameBar() {
 	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MarginLeft(8)).Children(func() {
 		ui.Icon(icon("film")).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
 		ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
-			btn("chevron-left", "Previous frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()-1, true) })
+			btn("chevron-left", "Previous frame  (,)", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()-1, true) })
 			ui.Text(func() string { return fmt.Sprintf("%d / %d", e.frameIdx.Get()+1, e.frameCount.Get()) }).
 				Style(s.FontSize(12), s.TextColor(textMain), s.Width(40), s.TextAlign(s.Center)).Tooltip("Frame shown / frames")
-			btn("chevron-right", "Next frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()+1, true) })
+			btn("chevron-right", "Next frame  (.)", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()+1, true) })
 		})
 		btn("copy-plus", "Add a frame: a copy of this one, after it", e.addFrame)
 		ui.Show(func() bool { return e.frameCount.Get() > 1 }, func() {
@@ -681,7 +683,7 @@ func (e *Editor) partTile(b engine.ID, choose func(engine.ID)) {
 			}
 			return s.Hex("#262b37")
 		}), s.Hover(s.Background(s.Hex("#323849")))).
-		Label(name).Tooltip(name+" — click: to hotbar · double-click: edit · New part copies the selected one").
+		Label(name).Tooltip(name + " — click: to hotbar · double-click: edit · New part copies the selected one").
 		OnClick(func() { choose(b) }).
 		OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {

@@ -25,6 +25,8 @@ type stageState struct {
 	first      engine.ID // the part's first entry in the scene, 0 when fresh
 	def        engine.PartDef
 	frames     [][]uint8 // the part's frames, the one shown in part's entry
+	cut        int       // the part's layers shown (0 or Sub: all); see partaids.go
+	above      []uint8   // the shown frame's layers the cut hides
 	at         [3]int    // the prefab's min corner on the stage, the part's cell
 	size       *ui.Signal[[3]int]
 	before     snapshot // the scene as it was, for undo
@@ -207,6 +209,8 @@ func (e *Editor) EditPart(id engine.ID) {
 	}
 	e.frameFPS.Set(fps)
 	e.framePlay.Set(false)
+	e.partCut.Set(engine.Sub)
+	e.onion.Set(false)
 	e.stamp.Set("")
 	e.changed()
 	if !fresh && e.inLibrary(d.Name) {
@@ -222,7 +226,7 @@ func (e *Editor) keepFrame() {
 	if st == nil || st.part == 0 {
 		return
 	}
-	copy(st.frames[e.frameIdx.Peek()], e.Scene.World.Palette[st.part].Part)
+	copy(st.frames[e.frameIdx.Peek()], e.shownFull())
 }
 
 // showFrame shows frame k of the part on the stage, keeping the one shown
@@ -236,9 +240,7 @@ func (e *Editor) showFrame(k int, keep bool) {
 		e.keepFrame()
 	}
 	k = ((k % len(st.frames)) + len(st.frames)) % len(st.frames)
-	w := e.Scene.World
-	copy(w.Palette[st.part].Part, st.frames[k])
-	w.UpdatePart(st.part)
+	e.showSub(st.frames[k])
 	e.frameIdx.Set(k)
 	e.frameCount.Set(len(st.frames))
 	e.iconsChanged()
@@ -364,6 +366,7 @@ func (e *Editor) LeaveStage(keep bool) {
 	e.stageName.Set("")
 	e.stagePart.Set(false)
 	e.framePlay.Set(false)
+	e.partCut.Set(engine.Sub)
 	e.undo, e.redo = st.undo, st.redo
 	if keep {
 		e.undo = append(e.undo, st.before)

@@ -83,12 +83,20 @@ func (e *Editor) setCell(c [3]int, b engine.ID) bool {
 			e.toast("A part holds the first 255 materials only")
 			return false
 		}
-		i := engine.SubIndex(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub)
-		if engine.ID(bt.Part[i]) == b || b != 0 && bt.Part[i] != 0 {
-			return false // place only into empty sub-voxels
+		changed := false
+		for _, t := range e.partTargets(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub) {
+			i := engine.SubIndex(t[0], t[1], t[2])
+			if engine.ID(bt.Part[i]) == b || b != 0 && bt.Part[i] != 0 {
+				continue // place only into empty sub-voxels
+			}
+			bt.Part[i] = uint8(b)
+			changed = true
 		}
-		bt.Part[i] = uint8(b)
+		if !changed {
+			return false
+		}
 		sc.World.UpdatePart(e.in.part)
+		e.partMats.Set(e.partMats.Peek() + 1)
 		e.iconsChanged()
 		return true
 	case insidePrefab:
@@ -143,12 +151,20 @@ func (e *Editor) replaceCell(c [3]int, b engine.ID) bool {
 			e.toast("A part holds the first 255 materials only")
 			return false
 		}
-		i := engine.SubIndex(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub)
-		if bt.Part[i] == 0 || engine.ID(bt.Part[i]) == b {
+		changed := false
+		for _, t := range e.partTargets(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub) {
+			i := engine.SubIndex(t[0], t[1], t[2])
+			if bt.Part[i] == 0 || engine.ID(bt.Part[i]) == b {
+				continue
+			}
+			bt.Part[i] = uint8(b)
+			changed = true
+		}
+		if !changed {
 			return false
 		}
-		bt.Part[i] = uint8(b)
 		sc.World.UpdatePart(e.in.part)
+		e.partMats.Set(e.partMats.Peek() + 1)
 		e.iconsChanged()
 		return true
 	case insidePrefab:

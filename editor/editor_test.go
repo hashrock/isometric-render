@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"image"
 	"image/gif"
 	"image/png"
@@ -1069,4 +1070,194 @@ func TestPartExportImport(t *testing.T) {
 	if r2.e.Scene.World.Named(name) != 0 {
 		t.Fatal("undo did not take the import back")
 	}
+}
+
+// partCount counts the filled sub-voxels of sub, of material m if m > 0.
+func partCount(sub []uint8, m engine.ID) int {
+	n := 0
+	for _, v := range sub {
+		if v != 0 && (m == 0 || engine.ID(v) == m) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestPartAids: on a part's stage, Clear, Fill and Turn are each one undo
+// step; Mirror X places two voxels; the layer cut hides the upper layers
+// without losing them; the onion skin leaves the data alone; , and . step
+// the frames.
+func TestPartAids(t *testing.T) {
+	r := newRig(t, flat())
+	stone := r.e.Scene.World.Named("stone")
+	planks := r.e.Scene.World.Named("planks")
+	hb := r.e.hotbar.Peek()
+	hb[r.e.slot.Peek()] = stone
+	r.e.hotbar.Set(hb)
+	r.e.NewPart()
+	r.steps(2)
+	st := r.e.stage
+	a := st.at
+	shown := func() []uint8 { return r.e.Scene.World.Palette[st.part].Part }
+	full := len(shown())
+	if partCount(shown(), 0) != full {
+		t.Fatalf("a new stone part has %d of %d voxels", partCount(shown(), 0), full)
+	}
+	r.shot("part-aids")
+
+	// Clear and Fill, each undone in one step
+	if err := r.tt.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	if n := partCount(shown(), 0); n != 0 {
+		t.Fatalf("Clear left %d voxels", n)
+	}
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if n := partCount(shown(), 0); n != full {
+		t.Fatalf("undo after Clear: %d voxels", n)
+	}
+	if err := r.tt.Click("Material planks"); err != nil { // the material strip
+		t.Fatal(err)
+	}
+	if r.e.currentBlock() != planks {
+		t.Fatal("the material strip did not set the slot")
+	}
+	if err := r.tt.Click("Fill"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	if n := partCount(shown(), planks); n != full {
+		t.Fatalf("Fill made %d planks", n)
+	}
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if n := partCount(shown(), stone); n == 0 || partCount(shown(), planks) != 0 {
+		t.Fatalf("undo after Fill: %d stone, %d planks", n, partCount(shown(), planks))
+	}
+
+	// Mirror X: one click on the empty floor places two voxels
+	r.e.clearFrame()
+	r.steps(1)
+	if err := r.tt.Click("Mirror X"); err != nil {
+		t.Fatal(err)
+	}
+	r.click(engine.V(float64(a[0])+0.1, float64(a[1])+0.6, float64(a[2])), 0)
+	if n := partCount(shown(), 0); n != 2 {
+		t.Fatalf("a mirrored click placed %d voxels", n)
+	}
+	if shown()[engine.SubIndex(0, 2, 0)] == 0 || shown()[engine.SubIndex(3, 2, 0)] == 0 {
+		t.Fatalf("the mirrored voxels are not at x 0 and 3: %v", shown()[:16])
+	}
+	r.shot("part-mirror")
+	r.e.mirrorX.Set(false)
+
+	// Turn: the voxel at 0,0,0 moves; undo brings it back
+	r.e.clearFrame()
+	shown()[engine.SubIndex(0, 0, 0)] = uint8(stone)
+	r.e.Scene.World.UpdatePart(st.part)
+	before := append([]uint8(nil), shown()...)
+	if err := r.tt.Click("Turn"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	if want := engine.TurnPart(before); string(shown()) != string(want) || string(shown()) == string(before) {
+		t.Fatal("Turn did not turn the frame")
+	}
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if string(shown()) != string(before) {
+		t.Fatal("undo did not turn it back")
+	}
+
+	// the cut: a full frame, two layers shown, the top shown one carved
+	r.e.setVisible(stone)
+	// keys go to the viewport once it has been clicked: a click on the
+	// full part changes nothing
+	if err := r.tt.Click("Viewport"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	r.key(ui.KeyBracketLeft)
+	r.key(ui.KeyBracketLeft)
+	if r.e.partCut.Peek() != 2 {
+		t.Fatalf("[ [ left %d layers", r.e.partCut.Peek())
+	}
+	for i, v := range shown() {
+		if _, _, z := engine.SubCoords(i); z >= 2 && v != 0 {
+			t.Fatal("a hidden layer still shows")
+		}
+	}
+	r.shot("part-cut")
+	r.click(engine.V(float64(a[0])+0.9, float64(a[1])+0.9, float64(a[2])+0.5), 1)
+	if n := partCount(r.e.shownFull(), 0); n != full-1 {
+		t.Fatalf("carving under the cut left %d of %d", n, full)
+	}
+	// placing on the cut's top does not reach the hidden layers
+	r.click(engine.V(float64(a[0])+0.4, float64(a[1])+0.4, float64(a[2])+0.5), 0)
+	if n := partCount(r.e.shownFull(), 0); n != full-1 {
+		t.Fatalf("placing onto a hidden layer: %d", n)
+	}
+	// Turn and undo under the cut keep the hidden layers
+	r.e.turnFrame()
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if n := partCount(r.e.shownFull(), 0); n != full-1 {
+		t.Fatalf("turn and undo under the cut: %d", n)
+	}
+
+	// frames: add one, carve it, step with , and . and look at the onion
+	if err := r.tt.Click("Add a frame: a copy of this one, after it"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	r.e.clearFrame()
+	if r.e.frameIdx.Peek() != 1 || r.e.partCut.Peek() != 2 {
+		t.Fatalf("frame %d, cut %d", r.e.frameIdx.Peek(), r.e.partCut.Peek())
+	}
+	saved := r.e.partSnapshot()
+	if err := r.tt.Click("Onion skin"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	r.hover(engine.V(float64(a[0])+0.5, float64(a[1])+0.5, float64(a[2])))
+	r.shot("part-onion")
+	r.click(engine.V(float64(a[0])+2.5, float64(a[1])+0.5, float64(a[2])), 0) // the floor: focus, no change
+	if now := r.e.partSnapshot(); fmtSnap(now) != fmtSnap(saved) {
+		t.Fatal("the onion skin changed the part")
+	}
+	r.key(ui.KeyComma)
+	if r.e.frameIdx.Peek() != 0 || partCount(r.e.shownFull(), 0) != full-1 {
+		t.Fatalf(", went to frame %d with %d voxels", r.e.frameIdx.Peek(), partCount(r.e.shownFull(), 0))
+	}
+	r.key(ui.KeyPeriod)
+	if r.e.frameIdx.Peek() != 1 || partCount(r.e.shownFull(), 0) != full/2 {
+		t.Fatalf(". went to frame %d with %d voxels", r.e.frameIdx.Peek(), partCount(r.e.shownFull(), 0))
+	}
+
+	// Done with layers hidden keeps every one
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	w := r.e.Scene.World
+	id := r.e.currentBlock()
+	if n := partCount(w.Palette[id].Part, 0); n != full-1 {
+		t.Fatalf("Done under the cut wrote %d voxels in frame 1", n)
+	}
+	if n := partCount(w.Palette[w.FrameOf(id, 1)].Part, 0); n != full/2 {
+		t.Fatalf("Done under the cut wrote %d voxels in frame 2", n)
+	}
+	if r.e.partCut.Peek() != engine.Sub {
+		t.Fatal("the cut stayed after Done")
+	}
+}
+
+func fmtSnap(p *partSnap) string {
+	out := fmt.Sprint(p.idx, p.cut, p.above)
+	for _, f := range p.frames {
+		out += string(f)
+	}
+	return out
 }

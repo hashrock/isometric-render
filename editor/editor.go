@@ -106,6 +106,11 @@ type Editor struct {
 	frameCount *ui.Signal[int]     // how many frames it has
 	frameFPS   *ui.Signal[float64] // how fast they play
 	framePlay  *ui.Signal[bool]    // the stage plays them
+	partCut    *ui.Signal[int]     // the part's layers shown on its stage (1–Sub, Sub for all)
+	mirrorX    *ui.Signal[bool]    // part edits mirror across the part's x middle
+	mirrorY    *ui.Signal[bool]    // and across its y middle
+	onion      *ui.Signal[bool]    // the previous frame shows faintly over the part
+	partMats   *ui.Signal[int]     // bumped when the part's materials may have changed
 	perf       perfMeter           // frame rate, with ISOFORGE_PERF set
 
 	ctx    *ui.Context
@@ -211,6 +216,7 @@ type snapshot struct {
 	vox       []engine.ID
 	lights    []engine.PointLight
 	entities  []engine.Entity
+	part      *partSnap // the part's frames on its stage
 }
 
 // New makes an editor of scene s, saved at path ("" for a new file).
@@ -239,6 +245,11 @@ func New(s *engine.Scene, path string) *Editor {
 	e.frameCount = ui.NewSignal(1)
 	e.frameFPS = ui.NewSignal(6.0)
 	e.framePlay = ui.NewSignal(false)
+	e.partCut = ui.NewSignal(engine.Sub)
+	e.mirrorX = ui.NewSignal(false)
+	e.mirrorY = ui.NewSignal(false)
+	e.onion = ui.NewSignal(false)
+	e.partMats = ui.NewSignal(0)
 	e.gpuOn = ui.NewSignal(true)
 	e.insideName = ui.NewSignal("")
 	e.rot = ui.NewSignal(0)
@@ -445,6 +456,7 @@ func (e *Editor) snapshot() snapshot {
 		q.Children = append([]engine.Instance(nil), p.Children...)
 		sn.prefabs = append(sn.prefabs, &q)
 	}
+	sn.part = e.partSnapshot()
 	return sn
 }
 
@@ -462,6 +474,7 @@ func (e *Editor) restore(sn snapshot) {
 	if grew {
 		e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	}
+	e.restorePart(sn.part)
 	e.iconsChanged()
 	s.Lights = append([]engine.PointLight(nil), sn.lights...)
 	s.Entities = append([]engine.Entity(nil), sn.entities...)
