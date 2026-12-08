@@ -29,6 +29,9 @@ type Frame struct {
 	LM              *Lightmap
 	Env             Env
 	BgTop, BgBottom Vec3
+	// DepthMin and DepthMax are the depths of the farthest and nearest
+	// blocks, which the haze spans.
+	DepthMin, DepthMax float32
 }
 
 const noDepth = float32(-1e30)
@@ -115,7 +118,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 		bloom(hdr, iw, ih, env.Bloom*float64(ss), ss)
 	}
 	fr := &Frame{W: o.W, H: o.H, Img: image.NewRGBA(image.Rect(0, 0, o.W, o.H)),
-		Depth: make([]float32, o.W*o.H), Face: make([]int32, o.W*o.H), LM: lm, Env: env, BgTop: bgTop, BgBottom: bgBot}
+		Depth: make([]float32, o.W*o.H), Face: make([]int32, o.W*o.H), LM: lm, Env: env, BgTop: bgTop, BgBottom: bgBot, DepthMin: dmin, DepthMax: dmax}
 	fr.View = cam.Bind(o.W, o.H)
 	exp := env.Exposure
 	inv := 1 / float64(ss*ss)

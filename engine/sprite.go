@@ -45,6 +45,9 @@ type SpriteDef struct {
 	// BodyW is how wide the figure is, in art pixels, which sizes its
 	// contact shadow: the frame's width unless set.
 	BodyW float64 `json:"bodyW,omitempty"`
+	// Voxel names a built-in voxel model ("cat") that the renderers draw
+	// in the scene in place of the frames, which stay for icons.
+	Voxel string `json:"voxel,omitempty"`
 }
 
 // ShadowR returns the radius of the contact shadow of a frame w art
@@ -96,7 +99,7 @@ func LoadSprite(def SpriteDef, dir string) (*Sprite, error) {
 	}
 	if def.Src == "builtin:cat" { // the sheet is made here: its frames are ours
 		cd := catDef()
-		def.Walk, def.Jump, def.FootY, def.FPS, def.BodyW = cd.Walk, cd.Jump, cd.FootY, cd.FPS, cd.BodyW
+		def.Walk, def.Jump, def.FootY, def.FPS, def.BodyW, def.Voxel = cd.Walk, cd.Jump, cd.FootY, cd.FPS, cd.BodyW, cd.Voxel
 	}
 	var data []byte
 	if b, ok := strings.CutPrefix(def.Src, "builtin:"); ok {
@@ -316,6 +319,10 @@ func Composite(dst *image.RGBA, f *Frame, L *Lighter, ents []Entity, sprites map
 		}
 		if e.Shadow == nil || *e.Shadow {
 			blobShadow(dst, f, e.Pos, sp.Def.ShadowR(fr.W, scale))
+		}
+		if r := RigOf(e, sp, L, t); r != nil {
+			drawRig(dst, f, r, e.Silhouette)
+			continue
 		}
 		light := Vec3{1, 1, 1}
 		if L != nil {

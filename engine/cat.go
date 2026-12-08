@@ -143,53 +143,87 @@ type catPose struct {
 // catPoseAt returns frame f's pose: 0 standing, 1..8 the trot, then the
 // jump.
 func catPoseAt(f int) catPose {
-	var p catPose
 	switch {
 	case f == 0:
-		p.legs = [4][2]float64{{0, 0}, {0, 0}, {14, -24}, {14, -24}}
-		p.tail = [4][2]float64{{28, 0}, {-22, 0}, {-30, 0}, {-38, 0}}
+		return catStand(0)
 	case f <= catWalk:
-		ph := float64(f-1) / catWalk * 2 * math.Pi
-		const lag = 0.55 // the hind legs follow the front ones
-		leg := func(psi, reach, rest, fold float64) [2]float64 {
-			lift := math.Pow(math.Max(0, math.Cos(psi)), 1.4) // swinging forward, off the ground
-			return [2]float64{rest + reach*math.Sin(psi), -fold*lift + (-rest * 1.7)}
-		}
-		p.legs[0] = leg(ph, 30, 0, 75)
-		p.legs[3] = leg(ph+lag, 26, 14, 60)
-		p.legs[1] = leg(ph+math.Pi, 30, 0, 75)
-		p.legs[2] = leg(ph+math.Pi+lag, 26, 14, 60)
-		// a bounce each step: the shoulders, then the hips, then the head
-		p.chest = 0.75 * math.Cos(2*ph)
-		p.hips = 0.75 * math.Cos(2*ph-0.9)
-		p.headBob = 0.6 * math.Cos(2*ph-1.5)
-		p.nod = 5 * math.Sin(2*ph-1.7)
-		p.sway = 4 * math.Sin(ph-0.6)
-		for i := range p.tail {
-			p.tail[i][1] = (8 + 6*float64(i)) * math.Sin(ph-0.8*float64(i+1))
-		}
-		p.tail[0][0] = 38 + 6*math.Cos(2*ph-2)
-		p.tail[1][0], p.tail[2][0], p.tail[3][0] = -14, -24, -32
-	default:
-		switch f - 1 - catWalk {
-		case 0: // rising: pushed off with the hind legs, the front ones tucked
-			p.chest, p.hips = 1.8, -0.9
-			p.legs = [4][2]float64{{62, -100}, {54, -105}, {-52, 10}, {-60, 14}}
-			p.nod = -10
-			p.tail = [4][2]float64{{66, 0}, {10, 4}, {6, 6}, {4, 6}}
-		case 1: // at the top: drawn into a ball
-			p.chest, p.hips = 1.2, 1.4
-			p.legs = [4][2]float64{{70, -135}, {64, -130}, {62, -125}, {56, -120}}
-			p.nod = -4
-			p.tail = [4][2]float64{{80, 0}, {-30, 8}, {-34, 10}, {-38, 10}}
-		default: // coming down: the front paws reach for the ground
-			p.chest, p.hips = -1.2, 1.4
-			p.legs = [4][2]float64{{42, 6}, {34, 4}, {40, -110}, {32, -105}}
-			p.nod = 10
-			p.tail = [4][2]float64{{8, 0}, {-8, -6}, {-14, -8}, {-20, -8}}
-		}
+		return catTrot(float64(f-1) / catWalk * 2 * math.Pi)
+	}
+	return catJumpPose(f - 1 - catWalk)
+}
+
+// catStand is the cat standing, its tail swaying slowly at time t.
+func catStand(t float64) catPose {
+	var p catPose
+	p.legs = [4][2]float64{{0, 0}, {0, 0}, {14, -24}, {14, -24}}
+	p.tail = [4][2]float64{{28, 0}, {-22, 0}, {-30, 0}, {-38, 0}}
+	// breathing, and the tail's tip wandering
+	p.chest = 0.15 * math.Sin(t*2.2)
+	p.hips = 0.1 * math.Sin(t*2.2-0.5)
+	for i := range p.tail {
+		p.tail[i][1] = (3 + 4*float64(i)) * math.Sin(t*1.3-0.7*float64(i))
 	}
 	return p
+}
+
+// catTrot is the trot at phase ph (radians, a stride each turn).
+func catTrot(ph float64) catPose {
+	var p catPose
+	const lag = 0.55 // the hind legs follow the front ones
+	leg := func(psi, reach, rest, fold float64) [2]float64 {
+		lift := math.Pow(math.Max(0, math.Cos(psi)), 1.4) // swinging forward, off the ground
+		return [2]float64{rest + reach*math.Sin(psi), -fold*lift + (-rest * 1.7)}
+	}
+	p.legs[0] = leg(ph, 30, 0, 75)
+	p.legs[3] = leg(ph+lag, 26, 14, 60)
+	p.legs[1] = leg(ph+math.Pi, 30, 0, 75)
+	p.legs[2] = leg(ph+math.Pi+lag, 26, 14, 60)
+	// a bounce each step: the shoulders, then the hips, then the head
+	p.chest = 0.75 * math.Cos(2*ph)
+	p.hips = 0.75 * math.Cos(2*ph-0.9)
+	p.headBob = 0.6 * math.Cos(2*ph-1.5)
+	p.nod = 5 * math.Sin(2*ph-1.7)
+	p.sway = 4 * math.Sin(ph-0.6)
+	for i := range p.tail {
+		p.tail[i][1] = (8 + 6*float64(i)) * math.Sin(ph-0.8*float64(i+1))
+	}
+	p.tail[0][0] = 38 + 6*math.Cos(2*ph-2)
+	p.tail[1][0], p.tail[2][0], p.tail[3][0] = -14, -24, -32
+	return p
+}
+
+// catJumpPose is the jump's pose k: 0 rising, 1 at the top, 2 coming down.
+func catJumpPose(k int) catPose {
+	var p catPose
+	switch k {
+	case 0: // rising: pushed off with the hind legs, the front ones tucked
+		p.chest, p.hips = 1.8, -0.9
+		p.legs = [4][2]float64{{62, -100}, {54, -105}, {-52, 10}, {-60, 14}}
+		p.nod = -10
+		p.tail = [4][2]float64{{66, 0}, {10, 4}, {6, 6}, {4, 6}}
+	case 1: // at the top: drawn into a ball
+		p.chest, p.hips = 1.2, 1.4
+		p.legs = [4][2]float64{{70, -135}, {64, -130}, {62, -125}, {56, -120}}
+		p.nod = -4
+		p.tail = [4][2]float64{{80, 0}, {-30, 8}, {-34, 10}, {-38, 10}}
+	default: // coming down: the front paws reach for the ground
+		p.chest, p.hips = -1.2, 1.4
+		p.legs = [4][2]float64{{42, 6}, {34, 4}, {40, -110}, {32, -105}}
+		p.nod = 10
+		p.tail = [4][2]float64{{8, 0}, {-8, -6}, {-14, -8}, {-20, -8}}
+	}
+	return p
+}
+
+// lerp blends pose p toward q by k.
+func (p catPose) lerp(q catPose, k float64) catPose {
+	l := func(a, b float64) float64 { return a + (b-a)*k }
+	r := catPose{chest: l(p.chest, q.chest), hips: l(p.hips, q.hips), sway: l(p.sway, q.sway), nod: l(p.nod, q.nod), headBob: l(p.headBob, q.headBob)}
+	for i := range r.legs {
+		r.legs[i] = [2]float64{l(p.legs[i][0], q.legs[i][0]), l(p.legs[i][1], q.legs[i][1])}
+		r.tail[i] = [2]float64{l(p.tail[i][0], q.tail[i][0]), l(p.tail[i][1], q.tail[i][1])}
+	}
+	return r
 }
 
 // catRig builds the cat's blocks in pose p, facing +x.
@@ -249,7 +283,7 @@ func catRig(p catPose) []catBox {
 
 // catDef is the black cat's sprite, at the old scale (Upgrade halves PPU).
 func catDef() SpriteDef {
-	return SpriteDef{Name: "cat", Src: "builtin:cat", Layout: "dir8", FPS: 14, PPU: catPPU * Scale, FootY: catFootY, Walk: catWalk, Jump: catJump, BodyW: catBodyW}
+	return SpriteDef{Name: "cat", Src: "builtin:cat", Layout: "dir8", FPS: 14, PPU: catPPU * Scale, FootY: catFootY, Walk: catWalk, Jump: catJump, BodyW: catBodyW, Voxel: "cat"}
 }
 
 // catSheet draws the cat's sprite sheet.

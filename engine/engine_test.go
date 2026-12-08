@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"image"
 	"image/gif"
 	"math"
 	"path/filepath"
@@ -414,5 +415,39 @@ func TestCatFacesItsWay(t *testing.T) {
 			t.Fatalf("rising at %.1f shows a walking or another jump frame", vz)
 		}
 		jump[f] = true
+	}
+}
+
+// TestCatIsVoxels: the cat is drawn as blocks in the scene, posed at each
+// moment, not as frames.
+func TestCatIsVoxels(t *testing.T) {
+	sp, err := LoadSprite(catDef(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Entity{Sprite: "cat", Pos: V(4, 4, 1), Moving: true}
+	a, b := RigOf(&e, sp, nil, 0), RigOf(&e, sp, nil, 0.03)
+	if a == nil || len(a.Boxes) < 10 {
+		t.Fatal("the cat has no blocks")
+	}
+	if a.Boxes[4].C == b.Boxes[4].C {
+		t.Fatal("a leg does not move between two close moments")
+	}
+	// drawn over a floor, it covers pixels, and looks different from
+	// another side
+	s := NewScene(8, 8, 4)
+	s.World.Fill(0, 0, 0, 7, 7, 0, BStone)
+	draw := func(angle float64) *image.RGBA {
+		s.Camera = Camera{Focus: V(4, 4, 1.5), Zoom: 40, Angle: angle}
+		L := s.Lighter(QualityDraft)
+		fr := Render(s.World, L.Bake(), s.Env, s.Camera, RenderOpts{W: 160, H: 120})
+		img := image.NewRGBA(fr.Img.Bounds())
+		copy(img.Pix, fr.Img.Pix)
+		Composite(img, fr, L, []Entity{e}, map[string]*Sprite{"cat": sp}, 0)
+		return img
+	}
+	x, y := draw(0), draw(30)
+	if bytes.Equal(x.Pix, y.Pix) {
+		t.Fatal("turning the camera 30° does not change the cat")
 	}
 }

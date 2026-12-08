@@ -65,6 +65,16 @@ var SprA [32]vec4    // feet depth, depth per DIP upward, silhouette, flip
 var SprTint [32]vec4 // light rgb, shadow radius
 var SprFeet [32]vec4 // feet x, y, z
 
+// voxel models: blocks placed in the world, traced as the blocks are
+var NRigBox int
+var RigB0 [64]vec4   // center, model
+var RigB1 [64]vec4   // axis x, half width along it
+var RigB2 [64]vec4   // axis y, half width
+var RigB3 [64]vec4   // axis z, half width
+var RigRect [4]vec4  // a model's box on the screen: x0, y0, x1, y1 (DIPs)
+var RigAlb [4]vec4   // linear albedo, silhouette
+var RigLight [24]vec4 // per model, the light on faces facing +x, −x, +y, −y, +z, −z
+
 // glows
 var NGlow int
 var GlowPos [24]vec4 // x, y, radius (DIPs)
@@ -915,8 +925,93 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		}
 	}
 
-	var col vec3
+	// voxel models in front of the blocks
+	rigK := -1
+	rigBehind := -1
+	rt := 1e9
+	var rn vec3
+	tw := 1e9
 	if hit {
+		tw = dot(hp-o, d)
+	}
+	for j := 0; j < NRigBox; j++ {
+		ent := int(RigB0[j].w + 0.5)
+		rr := RigRect[ent]
+		if pos.x < rr.x || pos.y < rr.y || pos.x >= rr.z || pos.y >= rr.w {
+			continue
+		}
+		q := o - RigB0[j].xyz
+		bt0 := -1e9
+		bt1 := 1e9
+		var bn vec3
+		ok := true
+		for a := 0; a < 3; a++ {
+			ax := RigB1[j]
+			if a == 1 {
+				ax = RigB2[j]
+			} else if a == 2 {
+				ax = RigB3[j]
+			}
+			pp := dot(q, ax.xyz)
+			vv := dot(d, ax.xyz)
+			if abs(vv) < 1e-6 {
+				if abs(pp) > ax.w {
+					ok = false
+				}
+				continue
+			}
+			ea := (-ax.w - pp) / vv
+			eb := (ax.w - pp) / vv
+			sg := -1.0
+			if ea > eb {
+				tmp := ea
+				ea = eb
+				eb = tmp
+				sg = 1.0
+			}
+			if ea > bt0 {
+				bt0 = ea
+				bn = ax.xyz * sg
+			}
+			bt1 = min(bt1, eb)
+		}
+		if ok && bt0 <= bt1 && bt1 > 0 && bt0 < rt {
+			rt = bt0
+			rn = bn
+			rigK = ent
+		}
+	}
+	if rigK >= 0 && rt > tw+0.02 {
+		rigBehind = rigK
+		rigK = -1
+	}
+
+	var col vec3
+	if rigK >= 0 {
+		k6 := rigK * 6
+		lx := RigLight[k6].rgb
+		if rn.x < 0 {
+			lx = RigLight[k6+1].rgb
+		}
+		ly := RigLight[k6+2].rgb
+		if rn.y < 0 {
+			ly = RigLight[k6+3].rgb
+		}
+		lz := RigLight[k6+4].rgb
+		if rn.z < 0 {
+			lz = RigLight[k6+5].rgb
+		}
+		col = RigAlb[rigK].rgb * (lx*rn.x*rn.x + ly*rn.y*rn.y + lz*rn.z*rn.z)
+		hdepth = dot(o+d*rt-Focus, Dir)
+		if Outline > 0 {
+			e := fwidth(hdepth)
+			col *= 1 - Outline*0.5*smoothstep(0.5, 1.2, e)
+		}
+		if Fog > 0 && DepthMax > DepthMin {
+			farness := 1 - clamp((hdepth-DepthMin)/(DepthMax-DepthMin), 0, 1)
+			col = mix(col, bg/max(Exposure, 0.001), Fog*farness*farness)
+		}
+	} else if hit {
 		corner := vec3(float(cx), float(cy), float(cz))
 		lp := hp - corner
 		tuv := faceUV(lp, face)
@@ -1005,7 +1100,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	} else {
 		col = bg / max(Exposure, 0.001)
 	}
-	if hit {
+	if hit || rigK >= 0 {
 		col = weather(col, pos, hdepth+WFocus, Focus+vec3(wx, wy, 0))
 	} else {
 		col = weather(col, pos, -1e9, Focus+vec3(wx, wy, 0))
@@ -1051,6 +1146,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		lin := srgbToLinear(c.rgb / c.a)
 		sc := aces(lin * SprTint[i].rgb * Exposure)
 		out = out*(1-c.a) + sc*c.a
+	}
+
+	// a model behind the blocks: a faint silhouette keeps it findable
+	if rigBehind >= 0 && RigAlb[rigBehind].w > 0 && rt > tw+0.6 {
+		out = out*0.55 + vec3(0.667, 0.804, 1.0)*0.45
 	}
 
 	// ordered noise against banding

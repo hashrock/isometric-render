@@ -23,6 +23,8 @@ var voxelShader = shader.MustCompile(source)
 
 const (
 	maxSprites = 32
+	maxRigs    = 4
+	maxRigBox  = 64
 	maxGlows   = 24
 	maxBlocks  = 1 << 16
 	atlasW     = 4096
@@ -316,11 +318,47 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 	feet := make([]float32, maxSprites*4)
 	toward := engine.V(v.D.X, v.D.Y, 0).Norm()
 	n := 0
+	var b0, b1, b2, b3 [maxRigBox * 4]float32
+	var rrect, ralb [maxRigs * 4]float32
+	var rlight [maxRigs * 6 * 4]float32
+	nr, nb := 0, 0
 	for _, it := range items {
 		e := it.e
 		sp := f.Sprites[e.Sprite]
 		if sp == nil {
 			continue
+		}
+		voxel := false
+		if rg := engine.RigOf(e, sp, f.Lighter, f.Time); rg != nil {
+			voxel = true
+			if nr < maxRigs && nb+len(rg.Boxes) <= maxRigBox {
+				x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+				for _, bx := range rg.Boxes {
+					j := nb * 4
+					b0[j], b0[j+1], b0[j+2], b0[j+3] = float32(bx.C.X), float32(bx.C.Y), float32(bx.C.Z), float32(nr)
+					for a, dst := range [3]*[maxRigBox * 4]float32{&b1, &b2, &b3} {
+						h := [3]float64{bx.H.X, bx.H.Y, bx.H.Z}[a]
+						dst[j], dst[j+1], dst[j+2], dst[j+3] = float32(bx.Ax[a].X), float32(bx.Ax[a].Y), float32(bx.Ax[a].Z), float32(h)
+					}
+					for _, c := range bx.Corners() {
+						x, y, _ := v.Project(c)
+						x0, y0, x1, y1 = math.Min(x0, x*k), math.Min(y0, y*k), math.Max(x1, x*k), math.Max(y1, y*k)
+					}
+					nb++
+				}
+				j := nr * 4
+				rrect[j], rrect[j+1], rrect[j+2], rrect[j+3] = float32(x0-1), float32(y0-1), float32(x1+1), float32(y1+1)
+				sil := float32(0)
+				if e.Silhouette {
+					sil = 1
+				}
+				ralb[j], ralb[j+1], ralb[j+2], ralb[j+3] = float32(rg.Alb.X), float32(rg.Alb.Y), float32(rg.Alb.Z), sil
+				for q, l := range rg.Light {
+					o := (nr*6 + q) * 4
+					rlight[o], rlight[o+1], rlight[o+2] = float32(l.X), float32(l.Y), float32(l.Z)
+				}
+				nr++
+			}
 		}
 		fr := sp.FrameAt(e, v, f.Time)
 		at, ok := r.frames[fr]
@@ -339,6 +377,9 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		i := n * 4
 		rect[i], rect[i+1], rect[i+2], rect[i+3] = float32(fx-w/2), float32(fy+foot-h), float32(w), float32(h)
 		copy(src[i:], at[:])
+		if voxel { // drawn as blocks: only its shadow is the sprite's
+			rect[i+2], rect[i+3] = 0, 0
+		}
 		sil := float32(0)
 		if e.Silhouette {
 			sil = 1
@@ -357,6 +398,9 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		n++
 	}
 	u["NSpr"] = n
+	u["NRigBox"] = nb
+	u["RigB0"], u["RigB1"], u["RigB2"], u["RigB3"] = b0[:], b1[:], b2[:], b3[:]
+	u["RigRect"], u["RigAlb"], u["RigLight"] = rrect[:], ralb[:], rlight[:]
 	u["SprRect"], u["SprSrc"], u["SprA"], u["SprTint"], u["SprFeet"] = rect, src, a, tint, feet
 }
 
