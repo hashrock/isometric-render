@@ -361,8 +361,20 @@ func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.
 	e.mu.Unlock()
 	var lm *engine.Lightmap
 	if prev != nil {
+		dirty := L.Affected(prev.lighter)
+		if high && dirty != nil {
+			// first show the edit at once: new faces lit, the others
+			// with their light from before; their new light follows
+			quick := L.Rebake(prev.lm, func(engine.FaceRef) bool { return false })
+			e.mu.Lock()
+			if e.baked == nil || gen > e.baked.gen {
+				e.baked = &bakeResult{gen: gen, world: w, lm: quick, lighter: L, env: env}
+			}
+			e.mu.Unlock()
+			e.wake()
+		}
 		// light again only what the changes since reach
-		lm = L.Rebake(prev.lm, L.Affected(prev.lighter))
+		lm = L.Rebake(prev.lm, dirty)
 	} else {
 		lm = L.Bake()
 	}

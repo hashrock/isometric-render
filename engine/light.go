@@ -455,20 +455,31 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 			}
 		}
 	}
-	for i, fr := range lm.Faces {
-		oi, ok := int32(-1), false
-		if same && fr.S == 0 {
-			oi = old.Index[L.W.idx(int(fr.X), int(fr.Y), int(fr.Z))*6+int(fr.F)]
-		} else if same {
-			if oi, ok = oldSub[fr]; !ok {
-				oi = -1
+	// which faces to light again, and the old light of the others, on
+	// every CPU: a large world has many faces to look at
+	redo := make([]bool, len(lm.Faces))
+	parallelRows(len(lm.Faces), func(i0, i1 int) {
+		for i := i0; i < i1; i++ {
+			fr := lm.Faces[i]
+			oi := int32(-1)
+			if same && fr.S == 0 {
+				oi = old.Index[L.W.idx(int(fr.X), int(fr.Y), int(fr.Z))*6+int(fr.F)]
+			} else if same {
+				if o, ok := oldSub[fr]; ok {
+					oi = o
+				}
 			}
+			if oi < 0 || dirty(fr) {
+				redo[i] = true
+				continue
+			}
+			copy(lm.Data[i*s*s:(i+1)*s*s], old.Data[int(oi)*s*s:(int(oi)+1)*s*s])
 		}
-		if oi < 0 || dirty(fr) {
+	})
+	for i, r := range redo {
+		if r {
 			todo = append(todo, i)
-			continue
 		}
-		copy(lm.Data[i*s*s:(i+1)*s*s], old.Data[int(oi)*s*s:(int(oi)+1)*s*s])
 	}
 	L.bakeFaces(lm, todo)
 	return lm

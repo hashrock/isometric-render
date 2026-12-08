@@ -9,7 +9,9 @@ import (
 	_ "embed"
 	"image"
 	"math"
+	"runtime"
 	"sort"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -55,61 +57,94 @@ func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engi
 	rows := (w.H + r.cols - 1) / r.cols
 	vox := image.NewRGBA(image.Rect(0, 0, w.W*r.cols, w.D*rows))
 	idx := image.NewRGBA(vox.Bounds())
-	for z := range w.H {
-		ox, oy := (z%r.cols)*w.W, (z/r.cols)*w.D
-		for y := range w.D {
-			for x := range w.W {
-				b := w.Get(x, y, z)
-				o := vox.PixOffset(ox+x, oy+y)
-				vox.Pix[o+3], idx.Pix[o+3] = 255, 255
-				if b == 0 {
-					continue
-				}
-				mask, base := 0, int32(-1)
-				if c := (z*w.D+y)*w.W + x; lm.Sub != nil && lm.Sub[c] >= 0 {
-					base = lm.Sub[c]
-				}
-				for f := range 6 {
-					if i := lm.Index[((z*w.D+y)*w.W+x)*6+f]; i >= 0 {
-						mask |= 1 << f
-						if base < 0 {
-							base = i
+	parallel(w.H, func(z0, z1 int) {
+		for z := z0; z < z1; z++ {
+			ox, oy := (z%r.cols)*w.W, (z/r.cols)*w.D
+			for y := range w.D {
+				for x := range w.W {
+					b := w.Get(x, y, z)
+					o := vox.PixOffset(ox+x, oy+y)
+					vox.Pix[o+3], idx.Pix[o+3] = 255, 255
+					if b == 0 {
+						continue
+					}
+					mask, base := 0, int32(-1)
+					if c := (z*w.D+y)*w.W + x; lm.Sub != nil && lm.Sub[c] >= 0 {
+						base = lm.Sub[c]
+					}
+					for f := range 6 {
+						if i := lm.Index[((z*w.D+y)*w.W+x)*6+f]; i >= 0 {
+							mask |= 1 << f
+							if base < 0 {
+								base = i
+							}
 						}
 					}
-				}
-				vox.Pix[o], vox.Pix[o+1], vox.Pix[o+2] = uint8(b), uint8(mask), uint8(b>>8)
-				if base >= 0 {
-					idx.Pix[o], idx.Pix[o+1], idx.Pix[o+2] = uint8(base), uint8(base>>8), uint8(base>>16)
+					vox.Pix[o], vox.Pix[o+1], vox.Pix[o+2] = uint8(b), uint8(mask), uint8(b>>8)
+					if base >= 0 {
+						idx.Pix[o], idx.Pix[o+1], idx.Pix[o+2] = uint8(base), uint8(base>>8), uint8(base>>16)
+					}
 				}
 			}
 		}
-	}
+	})
 	// the lightmap: one (N+1)² tile per face
 	r.lmN = lm.N
 	n := lm.N + 1
 	r.lmCols = 4096 / n
 	lrows := max(1, (len(lm.Faces)+r.lmCols-1)/r.lmCols)
 	lmi := image.NewRGBA(image.Rect(0, 0, r.lmCols*n, lrows*n))
-	enc := func(x float64) uint8 {
-		e := math.Pow(x/(1+x), 1/2.2)
-		return uint8(min(math.Round(e*255), 254))
-	}
-	for fi := range lm.Faces {
-		tx, ty := (fi%r.lmCols)*n, (fi/r.lmCols)*n
-		for j := range n {
-			for i := range n {
-				c := lm.Data[fi*n*n+j*n+i]
-				o := lmi.PixOffset(tx+i, ty+j)
-				lmi.Pix[o], lmi.Pix[o+1], lmi.Pix[o+2], lmi.Pix[o+3] = enc(c.X), enc(c.Y), enc(c.Z), 255
+	parallel(len(lm.Faces), func(f0, f1 int) {
+		for fi := f0; fi < f1; fi++ {
+			tx, ty := (fi%r.lmCols)*n, (fi/r.lmCols)*n
+			for j := range n {
+				for i := range n {
+					c := lm.Data[fi*n*n+j*n+i]
+					o := lmi.PixOffset(tx+i, ty+j)
+					lmi.Pix[o], lmi.Pix[o+1], lmi.Pix[o+2], lmi.Pix[o+3] = encLight(c.X), encLight(c.Y), encLight(c.Z), 255
+				}
 			}
 		}
-	}
+	})
 	r.vox, r.index, r.lm = ui.NewBitmap(vox), ui.NewBitmap(idx), ui.NewBitmap(lmi)
 	r.buildAtlas(w)
 	r.sources = nil
 	if L != nil {
 		r.sources = L.Sources()
 	}
+}
+
+// encLUT is (y)^(1/2.2) at y = i/4095, for encLight.
+var encLUT = func() (t [4096]uint8) {
+	for i := range t {
+		t[i] = uint8(min(math.Round(math.Pow(float64(i)/4095, 1/2.2)*255), 254))
+	}
+	return
+}()
+
+// encLight stores light x in a byte as the shader reads it back:
+// (x/(1+x))^(1/2.2), from a table (a picture has millions of them).
+func encLight(x float64) uint8 {
+	y := x / (1 + x)
+	if !(y > 0) {
+		return 0
+	}
+	return encLUT[min(int(y*4095+0.5), 4095)]
+}
+
+// parallel runs fn over bands of 0..n on every CPU.
+func parallel(n int, fn func(i0, i1 int)) {
+	k := runtime.NumCPU() * 2
+	band := max((n+k-1)/k, 1)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i += band {
+		wg.Add(1)
+		go func(i0 int) {
+			defer wg.Done()
+			fn(i0, min(i0+band, n))
+		}(i)
+	}
+	wg.Wait()
 }
 
 // buildAtlas packs block textures (rows of 24×8) and, below them, the
