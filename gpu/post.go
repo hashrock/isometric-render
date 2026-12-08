@@ -24,10 +24,14 @@ var bloomSource string
 //go:embed post_grade.kage
 var gradeSource string
 
+//go:embed post_vhs.kage
+var vhsSource string
+
 var (
 	tiltShader  = shader.MustCompile(tiltSource)
 	bloomShader = shader.MustCompile(bloomSource)
 	gradeShader = shader.MustCompile(gradeSource)
+	vhsShader   = shader.MustCompile(vhsSource)
 )
 
 // DrawLook treats the picture in r, in DIPs of p, with look l at time t
@@ -44,6 +48,10 @@ func DrawLook(p *ui.Painter, r ui.Rect, l engine.Look, t float64) {
 	if k.Bloom > 0.01 {
 		bloomShader.Draw(p, r, shader.Options{BackdropBlur: float32(k.BloomRadius),
 			Uniforms: map[string]any{"Bloom": []float32{float32(k.Bloom), float32(k.BloomThreshold), 0, 0}, "Tint": vec(k.BloomTint)}})
+	}
+	if k.VHS > 0.01 {
+		vhsShader.Draw(p, r, shader.Options{Uniforms: map[string]any{
+			"Time": float32(t), "VHS": []float32{float32(k.VHS), 0, 0, 0}}})
 	}
 	gradeShader.Draw(p, r, shader.Options{Uniforms: map[string]any{
 		"Time":       float32(t),

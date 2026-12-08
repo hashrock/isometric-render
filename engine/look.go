@@ -30,10 +30,11 @@ type LookParams struct {
 	Leak                 float64 // a warm light leaking in at a corner
 	LeakColor            Vec3
 	Letterbox            float64 // black bars, of the picture's height each
+	VHS                  float64 // played from a worn tape: lines astray, colors smeared, noise
 }
 
 // LookNames are the looks, in the order the editor shows them.
-var LookNames = []string{"", "film", "dream", "miniature", "cinema"}
+var LookNames = []string{"", "film", "dream", "miniature", "cinema", "vhs"}
 
 var neutralLook = LookParams{Saturation: 1, Contrast: 1, BloomThreshold: 1, BloomTint: V(1, 1, 1), BloomRadius: 12, TiltBand: 0.5}
 
@@ -57,6 +58,11 @@ var looks = map[string]LookParams{
 		Shadows: V(-0.04, 0.03, 0.07), Highlights: V(0.08, 0.03, -0.05), Vignette: 0.5, Grain: 0.04,
 		Aberration: 0.5, Bloom: 0.4, BloomThreshold: 0.6, BloomTint: V(1, 0.75, 0.5), BloomRadius: 16,
 		TiltBand: 0.5, Letterbox: 0.1},
+	// a home video from the nineties, played once too often
+	"vhs": {Saturation: 1.12, Contrast: 1.08, Fade: 0.1, FadeColor: sHex("#1a1430"), Warmth: 0.2,
+		Shadows: V(0.01, -0.01, 0.04), Highlights: V(0.04, 0.02, -0.02), Vignette: 0.4, Grain: 0.03,
+		Aberration: 0.6, Bloom: 0.45, BloomThreshold: 0.55, BloomTint: V(1, 0.9, 0.85), BloomRadius: 8,
+		TiltBand: 0.5, VHS: 1},
 }
 
 // On reports whether the look changes the picture.
@@ -80,7 +86,7 @@ func (l Look) Params() LookParams {
 		Vignette: f(0, p.Vignette), Grain: f(0, p.Grain), Aberration: f(0, p.Aberration),
 		Bloom: f(0, p.Bloom), BloomThreshold: p.BloomThreshold, BloomTint: p.BloomTint, BloomRadius: p.BloomRadius,
 		Tilt: f(0, p.Tilt), TiltBand: p.TiltBand,
-		Leak: f(0, p.Leak), LeakColor: p.LeakColor, Letterbox: f(0, p.Letterbox),
+		Leak: f(0, p.Leak), LeakColor: p.LeakColor, Letterbox: f(0, p.Letterbox), VHS: f(0, p.VHS),
 	}
 }
 
