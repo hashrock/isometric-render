@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -50,20 +51,25 @@ func (e *Editor) View() {
 }
 
 func (e *Editor) toolbar() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(44), s.PaddingX(12), s.Gap(8), s.Align(s.Center), s.Background(s.Hex("#14161d"))).Children(func() {
-		ui.Text("IsoForge").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(textMain))
-		ui.Text(func() string {
-			name := "untitled"
-			if e.Path != "" {
-				name = filepath.Base(e.Path)
-			}
-			if e.dirtyName.Get() {
-				name += " •"
-			}
-			return name
-		}).Style(small)
+	ui.Row().Style(s.Width(s.Fill), s.Height(46), s.PaddingX(12), s.Gap(4), s.Align(s.Center), s.Background(s.Hex("#14161d")),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(panelLine)).Children(func() {
+		ui.Icon(icon("box")).Style(s.Width(20), s.Height(20), s.TextColor(accent))
+		ui.Text("IsoForge").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(textMain), s.MarginLeft(4))
+		ui.Row().Style(s.Height(22), s.PaddingX(8), s.Radius(11), s.Align(s.Center), s.Gap(5), s.Background(tileBg), s.MarginLeft(8)).Children(func() {
+			ui.Icon(icon("file-plus")).Style(s.Width(11), s.Height(11), s.TextColor(textDim))
+			ui.Text(func() string {
+				name := "untitled"
+				if e.Path != "" {
+					name = filepath.Base(e.Path)
+				}
+				return name
+			}).Style(small)
+			ui.Show(func() bool { return e.dirtyName.Get() }, func() {
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Hex("#ffb15c"))).Tooltip("Unsaved changes")
+			})
+		})
 		ui.Spacer()
-		ui.MenuButton("New", func(m *ui.Menu) {
+		ui.MenuButton("", func(m *ui.Menu) {
 			m.Item("Island").Subtitle("the demo").OnClick(func() { e.LoadScene(engine.DemoScene(32), "") })
 			m.Item("Cute room").Subtitle("furniture parts").OnClick(func() { e.LoadScene(engine.Sample("room"), "") })
 			m.Item("Town").Subtitle("houses, shops, a park").OnClick(func() { e.LoadScene(engine.Sample("town"), "") })
@@ -77,165 +83,213 @@ func (e *Editor) toolbar() {
 				sc.Camera.Zoom = 8
 				e.LoadScene(sc, "")
 			})
-		}).Label("New")
-		ui.Button("Open…").OnClick(func() { e.open() })
-		ui.Button("Save").OnClick(func() { e.saveOrAsk() })
+		}).Label("New").Tooltip("New scene").Style(s.Height(30)).Children(func() {
+			ui.Icon(icon("file-plus")).Style(s.Width(16), s.Height(16))
+		})
+		iconButton("folder-open", "Open…  ⌘O", func() { e.open() })
+		iconButton("save", "Save  ⌘S", func() { e.saveOrAsk() })
 		e.exportButton()
-		ui.Button("Undo").OnClick(func() { e.Undo() })
-		ui.Button("Redo").OnClick(func() { e.Redo() })
-		ui.PrimaryButton(func() string {
-			if e.playing.Get() {
-				return "■ Stop (Tab)"
-			}
-			return "▶ Play (Tab)"
-		}).OnClick(func() { e.togglePlay() })
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(panelLine), s.MarginX(6))
+		iconButton("undo-2", "Undo  ⌘Z", func() { e.Undo() })
+		iconButton("redo-2", "Redo  ⇧⌘Z", func() { e.Redo() })
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(panelLine), s.MarginX(6))
+		ui.PrimaryButton("").Label("Play").Tooltip("Play the cat  (Tab)").Style(s.Height(30)).OnClick(func() { e.togglePlay() }).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if e.playing.Get() {
+					return icon("square")
+				}
+				return icon("play")
+			}).Style(s.Width(14), s.Height(14)).ContentTransition(ui.ContentTransition{})
+			ui.Text(func() string {
+				if e.playing.Get() {
+					return "Stop"
+				}
+				return "Play"
+			}).Style(s.NoWrap(true))
+		})
 	})
 }
 
+var toolIcons = []string{"pencil", "square-dashed", "eraser", "pipette", "lightbulb", "cat"}
+
 func (e *Editor) leftPanel() {
 	ui.Column().Style(side).Children(func() {
-		ui.Text("TOOLS").Style(heading)
-		for row := 0; row < len(toolNames); row += 2 {
-			ui.Row().Style(s.Gap(6), s.Width(s.Fill)).Children(func() {
-				for i := row; i < min(row+2, len(toolNames)); i++ {
-					t := Tool(i)
-					ui.Row().Style(s.Grow(1), s.Height(30), s.PaddingX(10), s.Align(s.Center), s.Radius(6),
-						s.Background(func() s.Color {
-							if e.tool.Get() == t {
-								return accent
-							}
-							return s.Hex("#262b37")
-						}), s.Hover(s.Opacity(0.85))).
-						OnClick(func() { e.tool.Set(t) }).Children(func() {
-						ui.Text(toolNames[i]).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
-						ui.Text(toolKeys[i]).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.5)))
+		section("blocks", "TOOLS", func() {
+			for row := 0; row < len(toolNames); row += 3 {
+				ui.Row().Style(s.Gap(5), s.Width(s.Fill)).Children(func() {
+					for i := row; i < min(row+3, len(toolNames)); i++ {
+						t := Tool(i)
+						on := func() bool { return e.tool.Get() == t }
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.Height(54), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.Radius(8),
+							s.Background(func() s.Color {
+								if on() {
+									return accent
+								}
+								return tileBg
+							}), s.Hover(s.Opacity(0.85))).
+							Label(toolNames[i]).Tooltip(toolNames[i] + "  (" + toolKeys[i] + ")").
+							OnClick(func() { e.tool.Set(t) }).Children(func() {
+							ui.Icon(icon(toolIcons[i])).Style(s.Width(18), s.Height(18), s.TextColor(func() s.Color {
+								if on() {
+									return s.Hex("#ffffff")
+								}
+								return textMain
+							}))
+							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+								ui.Text(toolNames[i]).Style(s.FontSize(11), s.TextColor(textMain))
+								ui.Text(toolKeys[i]).Style(s.FontSize(9), s.TextColor(s.RGBA(255, 255, 255, 0.45)))
+							})
+						})
+					}
+				})
+			}
+		})
+		section("layers", "LAYER", func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				pill(e.planeMode, "layers", "On a layer", "Paint on one height only, RPG Maker style  (G)")
+				ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3)).Children(func() {
+					step := func(ic, tip string, d int) {
+						ui.Row().Style(s.Width(24), s.Height(24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(tileHover))).
+							Label(tip).Tooltip(tip).OnClick(func() {
+							e.layer.Set(min(max(e.layer.Peek()+d, 0), e.Scene.World.H-1))
+							e.planeMode.Set(true)
+						}).Children(func() {
+							ui.Icon(icon(ic)).Style(s.Width(13), s.Height(13), s.TextColor(textMain))
+						})
+					}
+					step("minus", "Layer down  ([)", -1)
+					ui.Text(func() string { return fmt.Sprintf("z %d", e.layer.Get()) }).Style(s.FontSize(12), s.TextColor(textMain), s.Width(38), s.TextAlign(s.Center))
+					step("plus", "Layer up  (])", 1)
+				})
+			})
+			// the layer's height against the world's, as a gauge
+			ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(tileBg)).Draw(func(p *ui.Painter, r ui.Rect) {
+				h := max(e.Scene.World.H-1, 1)
+				f := float32(e.layer.Peek()) / float32(h)
+				c := textDim
+				if e.planeMode.Peek() {
+					c = accent
+				}
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.W*f, 4), H: r.H}, c, 2)
+			}).Ref(&e.layerGauge)
+		})
+		section("box", "PALETTE", func() { e.palette() })
+		open := ui.NewSignal(false)
+		ui.Collapsible("Shortcuts", open, func() {
+			ui.Column().Style(s.Gap(3), s.PaddingTop(4)).Children(func() {
+				for _, l := range [][2]string{
+					{"Left click", "place · drag to paint"},
+					{"Right click", "remove · drag to dig"},
+					{"1–9", "hotbar"}, {"Q / E", "rotate view"},
+					{"R", "turn the part or prefab"},
+					{"Enter", "edit inside a part / prefab"},
+					{"Pick + drag", "make a prefab"},
+					{"WASD", "pan"}, {"Wheel / + −", "zoom"},
+					{"Space+drag", "pan"},
+					{"Tab", "play the cat"},
+					{"⌘Z / ⇧⌘Z", "undo / redo"}, {"⌘S", "save"},
+				} {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(l[0]).Style(s.FontSize(10), s.TextColor(textMain), s.PaddingX(5), s.PaddingY(1), s.Radius(4), s.Background(tileBg))
+						ui.Text(l[1]).Style(small)
 					})
 				}
+				ui.Text("Drop PNG / GIF on the view to add sprites").Style(small, s.MarginTop(4))
 			})
-		}
-		ui.Text("LAYER (RPG Maker style)").Style(heading)
-		ui.Switch(e.planeMode, "Paint on a layer  (G)")
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Button("−").Style(s.Width(32)).OnClick(func() { e.layer.Set(max(e.layer.Peek()-1, 0)); e.planeMode.Set(true) })
-			ui.Text(func() string { return fmt.Sprintf("z = %d", e.layer.Get()) }).Style(s.FontSize(13), s.TextColor(textMain), s.Width(60), s.TextAlign(s.Center))
-			ui.Button("+").Style(s.Width(32)).OnClick(func() {
-				e.layer.Set(min(e.layer.Peek()+1, e.Scene.World.H-1))
-				e.planeMode.Set(true)
-			})
-		})
-		ui.Text("[ ]  move the layer").Style(small)
-		e.palette()
-		ui.Text("CONTROLS").Style(heading)
-		for _, l := range []string{
-			"Left click  place · drag to paint",
-			"Right click  remove · drag to dig",
-			"1–9  hotbar   Q / E  rotate view",
-			"R  turn the part or prefab",
-			"Enter  edit inside a part / prefab",
-			"Pick (I) + drag  make a prefab",
-			"WASD  pan   wheel / + −  zoom",
-			"Space+drag or middle drag  pan",
-			"Tab  play the character",
-			"⌘Z / ⇧⌘Z  undo / redo   ⌘S  save",
-			"Drop PNG / GIF here to add sprites",
-		} {
-			ui.Text(l).Style(small)
-		}
+		}).Style(s.Width(s.Fill))
 	})
 }
 
 var envNames = []string{"day", "sunset", "night", "overcast"}
 
+// bindSettings carries the panel's settings into the scene.
+func (e *Editor) bindSettings() {
+	ui.Watch(func() int { return e.weather.Get() }, func(v, prev int) {
+		if v != prev {
+			e.Scene.Weather.Kind = []string{"", "rain", "snow"}[v]
+			e.wake()
+		}
+	})
+	env := func(sig *ui.Signal[float64], f func() *float64) {
+		ui.Watch(func() float64 { return sig.Get() }, func(v, prev float64) {
+			if p := f(); v != prev && *p != v {
+				*p = v
+				e.changed()
+			}
+		})
+	}
+	env(e.sunAz, func() *float64 { return &e.Scene.Env.SunAzimuth })
+	env(e.sunEl, func() *float64 { return &e.Scene.Env.SunElevation })
+	env(e.exposure, func() *float64 { return &e.Scene.Env.Exposure })
+	ui.Effect(func() {
+		e.layer.Get()
+		e.planeMode.Get()
+		if e.layerGauge.Valid() {
+			e.layerGauge.Repaint()
+		}
+	})
+}
+
 func (e *Editor) rightPanel() {
+	e.bindSettings()
 	ui.Column().Style(side).Children(func() {
-		ui.Text("LIGHTING").Style(heading)
-		envIdx := ui.NewSignal(-1)
-		ui.Segmented(envIdx, "Day", "Dusk", "Night", "Grey").Label("Lighting preset")
-		ui.Watch(func() int { return envIdx.Get() }, func(v, prev int) {
-			if v >= 0 && v != prev {
-				e.SetEnv(envNames[v])
-			}
+		section("sun", "SKY", func() {
+			tiles([]tileItem{{"sun", "Day"}, {"sunset", "Dusk"}, {"moon", "Night"}, {"cloud", "Grey"}},
+				func() int { return slices.Index(envNames, e.envName.Get()) },
+				func(i int) { e.SetEnv(envNames[i]) })
+			e.sunDial()
+			sliderRow("sun-medium", "Exposure", e.exposure, 0.3, 2.5, "%.2f")
 		})
-		ui.Text("Weather").Style(small)
-		ui.Segmented(e.weather, "Clear", "Rain", "Snow").Label("Weather")
-		ui.Watch(func() int { return e.weather.Get() }, func(v, prev int) {
-			if v != prev {
-				e.Scene.Weather.Kind = []string{"", "rain", "snow"}[v]
-				e.wake()
-			}
+		section("cloud-rain", "WEATHER", func() {
+			tiles([]tileItem{{"sun-dim", "Clear"}, {"cloud-rain", "Rain"}, {"snowflake", "Snow"}}, e.weather.Get, e.weather.Set)
 		})
-		slider := func(label string, sig *ui.Signal[float64], lo, hi float64, apply func(v float64)) {
-			ui.Row().Style(s.Width(s.Fill)).Children(func() {
-				ui.Text(label).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
-				ui.Text(func() string { return fmt.Sprintf("%.2f", sig.Get()) }).Style(small)
+		section("lightbulb", "LIGHT TOOL  (L)", func() {
+			e.lampPad()
+			ui.Text("Click a block to hang a light over it; right click near one to remove it.").Style(small)
+		})
+		section("sparkles", "VIEW", func() {
+			sliderRow("scan-line", "Outline", e.outline, 0, 1, "%.2f")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				pill(e.quality, "sparkles", "Refine", "Refine the light when idle")
+				pill(e.gpuOn, "cpu", "GPU", "GPU renderer (Metal / D3D / GL)")
 			})
-			ui.Slider(sig, lo, hi).Label(label).Style(s.Width(s.Fill))
-			ui.Watch(func() float64 { return sig.Get() }, func(v, prev float64) {
-				if v != prev {
-					apply(v)
+		})
+		section("cat", "SPRITES  (P)", func() {
+			ui.Dynamic(func() {
+				e.dirtyName.Get() // rebuild when the scene changes
+				for _, d := range e.Scene.Defs {
+					name := d.Name
+					on := func() bool { return e.spriteSel.Get() == name }
+					ic := "image-plus"
+					if d.Character() {
+						ic = "cat"
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Height(30), s.PaddingX(10), s.Gap(8), s.Align(s.Center), s.Radius(7),
+						s.Background(func() s.Color {
+							if on() {
+								return accentDim
+							}
+							return tileBg
+						}), s.BorderWidth(1), s.BorderColor(func() s.Color {
+							if on() {
+								return accent
+							}
+							return s.RGBA(0, 0, 0, 0)
+						}), s.Hover(s.Background(tileHover))).
+						OnClick(func() { e.spriteSel.Set(name); e.tool.Set(ToolSprite) }).
+						Children(func() {
+							ui.Icon(icon(ic)).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
+							ui.Text(name).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
+							ui.Text(d.Layout).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.45)))
+						})
 				}
 			})
-		}
-		slider("Sun direction", e.sunAz, 0, 360, func(v float64) {
-			if e.Scene.Env.SunAzimuth != v {
-				e.Scene.Env.SunAzimuth = v
-				e.changed()
-			}
+			ui.Button("").Label("Import PNG / GIF").Style(s.Width(s.Fill)).OnClick(func() { e.importDialog() }).Children(func() {
+				ui.Icon(icon("image-plus")).Style(s.Width(14), s.Height(14))
+				ui.Text("Import PNG / GIF…").Style(s.NoWrap(true))
+			})
+			ui.Text("3×4 sheets load as RPG Maker characters (the first is the player in Play); other PNGs are strips of square frames.").Style(small)
 		})
-		slider("Sun height", e.sunEl, 3, 89, func(v float64) {
-			if e.Scene.Env.SunElevation != v {
-				e.Scene.Env.SunElevation = v
-				e.changed()
-			}
-		})
-		slider("Exposure", e.exposure, 0.3, 2.5, func(v float64) {
-			if e.Scene.Env.Exposure != v {
-				e.Scene.Env.Exposure = v
-				e.changed()
-			}
-		})
-		slider("Outline", e.outline, 0, 1, func(float64) {})
-		ui.Switch(e.quality, "Refine light when idle")
-		ui.Switch(e.gpuOn, "GPU renderer (Metal / D3D / GL)")
-
-		ui.Text("LIGHT TOOL (L)").Style(heading)
-		ui.Row().Style(s.Gap(6)).Children(func() {
-			for _, c := range []string{"#ffb15c", "#ffe2b0", "#7fd6ff", "#ff7fb6", "#9dff8a", "#b18cff"} {
-				ui.Box().Style(s.Width(26), s.Height(26), s.Radius(13), s.Background(s.Hex(c)),
-					s.BorderWidth(func() float32 {
-						if e.lightCol.Get() == c {
-							return 3
-						}
-						return 0
-					}), s.BorderColor(s.RGB(255, 255, 255))).
-					Label("Light color " + c).
-					OnClick(func() { e.lightCol.Set(c); e.tool.Set(ToolLight) })
-			}
-		})
-		slider("Intensity", e.lightInt, 0.5, 15, func(float64) {})
-		ui.Text("Click a block to hang a light over it;\nright click near one to remove it.").Style(small)
-
-		ui.Text("SPRITES (P)").Style(heading)
-		ui.Dynamic(func() {
-			e.dirtyName.Get() // rebuild when the scene changes
-			for _, d := range e.Scene.Defs {
-				name := d.Name
-				ui.Row().Style(s.Width(s.Fill), s.Height(28), s.PaddingX(10), s.Align(s.Center), s.Radius(6),
-					s.Background(func() s.Color {
-						if e.spriteSel.Get() == name {
-							return accent
-						}
-						return s.Hex("#262b37")
-					})).
-					OnClick(func() { e.spriteSel.Set(name); e.tool.Set(ToolSprite) }).
-					Children(func() {
-						ui.Text(name).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
-						ui.Text(d.Layout).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.5)))
-					})
-			}
-		})
-		ui.Button("Import PNG / GIF…").Style(s.Width(s.Fill)).OnClick(func() { e.importDialog() })
-		ui.Text("3×4 sheets load as RPG Maker characters\n(the first one is the player in Play).\nOther PNGs are strips of square frames.").Style(small)
 	})
 }
 
@@ -327,6 +381,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 		sc.Camera.Zoom = 20
 	}
 	e.angleTo, e.zoomTo, e.focusTo = sc.Camera.Angle, sc.Camera.Zoom, sc.Camera.Focus
+	e.envName.Set("custom")
 	e.sunAz.Set(sc.Env.SunAzimuth)
 	e.sunEl.Set(sc.Env.SunElevation)
 	e.exposure.Set(sc.Env.Exposure)
@@ -347,13 +402,13 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 
 // palette lists blocks, parts and prefabs, in tabs.
 func (e *Editor) palette() {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.MarginTop(6)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 		ui.Text(func() string {
 			if n := e.insideName.Get(); n != "" {
-				return "EDITING “" + n + "”"
+				return "Editing “" + n + "”"
 			}
-			return "PALETTE → hotbar slot"
-		}).Style(heading, s.Grow(1))
+			return "Click one to put it in the hotbar slot"
+		}).Style(small, s.Grow(1))
 		ui.Show(func() bool { return e.insideName.Get() != "" }, func() {
 			ui.Button("Done").Style(s.Height(24)).OnClick(func() { e.Leave() })
 		})

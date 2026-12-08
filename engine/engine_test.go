@@ -53,8 +53,8 @@ func TestSceneRoundTrip(t *testing.T) {
 	if n := len(sp["hero"].Frames); n != 12 {
 		t.Fatalf("hero has %d frames, want 12", n)
 	}
-	if n := len(sp["cat"].Frames); n != 40 {
-		t.Fatalf("cat has %d frames, want 40", n)
+	if n := len(sp["cat"].Frames); n != 8*catFrames {
+		t.Fatalf("cat has %d frames, want %d", n, 8*catFrames)
 	}
 	if sp["flame"].Def.Layout != "gif" || len(sp["flame"].Frames) != 6 {
 		t.Fatalf("flame gif: %s, %d frames", sp["flame"].Def.Layout, len(sp["flame"].Frames))
@@ -399,10 +399,20 @@ func TestCatFacesItsWay(t *testing.T) {
 	}
 	e.Moving = true
 	walk := map[*SpriteFrame]bool{}
-	for i := range 8 {
-		walk[sp.FrameAt(&e, &v, float64(i)/8)] = true
+	for i := range 2 * catWalk {
+		walk[sp.FrameAt(&e, &v, (float64(i)+0.5)/sp.Def.FPS)] = true
 	}
-	if len(walk) != 4 {
-		t.Fatalf("%d walking frames, want 4", len(walk))
+	if len(walk) != catWalk {
+		t.Fatalf("%d walking frames, want %d", len(walk), catWalk)
+	}
+	// off the ground it jumps: rising, at the top, coming down
+	jump := map[*SpriteFrame]bool{}
+	for _, vz := range []float64{12, 0.5, -12} {
+		e.Air = vz
+		f := sp.FrameAt(&e, &v, 0)
+		if walk[f] || jump[f] {
+			t.Fatalf("rising at %.1f shows a walking or another jump frame", vz)
+		}
+		jump[f] = true
 	}
 }

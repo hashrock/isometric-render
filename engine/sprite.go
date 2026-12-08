@@ -23,7 +23,8 @@ import (
 //   - "rpgmaker": 3 columns × 4 rows (down, left, right, up), a walk cycle
 //     1-0-1-2 when moving, column 1 when still — the RPG Maker character format
 //   - "dir8":     8 rows, one per screen heading (row r faces r×45° on the
-//     screen: 0 right, 90 down), of 5 frames: standing, then a walk cycle
+//     screen: 0 right, 90 down), of frames: standing, a walk cycle (Walk,
+//     4 by default), then a jump (Jump: rising, at the top, coming down)
 //   - "gif":      an animated GIF, its own frame delays
 type SpriteDef struct {
 	Name   string  `json:"name"`
@@ -36,6 +37,33 @@ type SpriteDef struct {
 	// FootY is how far above a frame's bottom the feet are, in art pixels:
 	// for art whose ground footprint reaches nearer than the feet.
 	FootY float64 `json:"footY,omitempty"`
+	// Walk and Jump are how many frames a "dir8" sheet has for walking
+	// (4 unless set) and jumping (rising, at the top, coming down; none
+	// unless set), after its standing one.
+	Walk int `json:"walk,omitempty"`
+	Jump int `json:"jump,omitempty"`
+	// BodyW is how wide the figure is, in art pixels, which sizes its
+	// contact shadow: the frame's width unless set.
+	BodyW float64 `json:"bodyW,omitempty"`
+}
+
+// ShadowR returns the radius of the contact shadow of a frame w art
+// pixels wide, in cells, at the entity's scale.
+func (d SpriteDef) ShadowR(w int, scale float64) float64 {
+	bw := d.BodyW
+	if bw <= 0 {
+		bw = float64(w)
+	}
+	return 0.32 * scale * bw / d.PPU
+}
+
+// dir8 returns a "dir8" sheet's walking and jumping frame counts.
+func (d SpriteDef) dir8() (walk, jump int) {
+	walk = d.Walk
+	if walk <= 0 {
+		walk = 4
+	}
+	return walk, max(d.Jump, 0)
 }
 
 // Character reports whether the sprite is a character that walks: one
@@ -65,6 +93,10 @@ func LoadSprite(def SpriteDef, dir string) (*Sprite, error) {
 	}
 	if def.FPS <= 0 {
 		def.FPS = 6
+	}
+	if def.Src == "builtin:cat" { // the sheet is made here: its frames are ours
+		cd := catDef()
+		def.Walk, def.Jump, def.FootY, def.FPS, def.BodyW = cd.Walk, cd.Jump, cd.FootY, cd.FPS, cd.BodyW
 	}
 	var data []byte
 	if b, ok := strings.CutPrefix(def.Src, "builtin:"); ok {
@@ -126,7 +158,8 @@ func LoadSprite(def SpriteDef, dir string) (*Sprite, error) {
 	case "rpgmaker":
 		cols, rows = 3, 4
 	case "dir8":
-		cols, rows = 5, 8
+		w, j := s.Def.dir8()
+		cols, rows = 1+w+j, 8
 	case "strip", "":
 		if def.FrameW <= 0 {
 			def.FrameW = b.Dy()
@@ -179,6 +212,9 @@ type Entity struct {
 	Pos    Vec3    `json:"pos"`    // feet, world units
 	Facing float64 `json:"facing"` // world heading, degrees (0 = +X)
 	Moving bool    `json:"moving,omitempty"`
+	// Air is the vertical speed while off the ground (cells per second,
+	// up positive), 0 on it: a jumping character shows its jump.
+	Air    float64 `json:"-"`
 	Scale  float64 `json:"scale,omitempty"`
 	Phase  float64 `json:"phase,omitempty"` // animation time offset, seconds
 	Shadow *bool   `json:"shadow,omitempty"`
@@ -227,11 +263,22 @@ func (s *Sprite) FrameAt(e *Entity, v *View, t float64) *SpriteFrame {
 		a := e.Facing * math.Pi / 180
 		dx, dy := v.ScreenDir(math.Cos(a), math.Sin(a))
 		row := int(math.Round(math.Atan2(dy*2, dx)/(math.Pi/4))) & 7
+		w, j := s.Def.dir8()
 		col := 0
-		if e.Moving {
-			col = 1 + int(t*s.Def.FPS)%4
+		switch {
+		case e.Air != 0 && j > 0:
+			// rising fast, near the top, or coming down
+			k := 1
+			if e.Air > 2.5*Scale {
+				k = 0
+			} else if e.Air < -2.5*Scale {
+				k = 2
+			}
+			col = 1 + w + min(k*j/3, j-1)
+		case e.Moving:
+			col = 1 + int(t*s.Def.FPS)%w
 		}
-		return s.Frames[min(row*5+col, n-1)]
+		return s.Frames[min(row*(1+w+j)+col, n-1)]
 	}
 	return s.Frames[int(t*s.Def.FPS)%n]
 }
@@ -268,7 +315,7 @@ func Composite(dst *image.RGBA, f *Frame, L *Lighter, ents []Entity, sprites map
 			scale = 1
 		}
 		if e.Shadow == nil || *e.Shadow {
-			blobShadow(dst, f, e.Pos, 0.32*scale*float64(fr.W)/sp.Def.PPU)
+			blobShadow(dst, f, e.Pos, sp.Def.ShadowR(fr.W, scale))
 		}
 		light := Vec3{1, 1, 1}
 		if L != nil {

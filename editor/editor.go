@@ -74,23 +74,25 @@ type Editor struct {
 	spriteGen int
 
 	// UI state, in signals the panels show.
-	tool      *ui.Signal[Tool]
-	slot      *ui.Signal[int] // hotbar slot 0..8
-	hotbar    *ui.Signal[[9]engine.ID]
-	layer     *ui.Signal[int]
-	planeMode *ui.Signal[bool]
-	envName   *ui.Signal[string]
-	playing   *ui.Signal[bool]
-	status    *ui.Signal[string]
-	spriteSel *ui.Signal[string]
-	lightCol  *ui.Signal[string]
-	lightInt  *ui.Signal[float64]
-	sunAz     *ui.Signal[float64]
-	sunEl     *ui.Signal[float64]
-	exposure  *ui.Signal[float64]
-	quality   *ui.Signal[bool] // high quality bake when idle
-	dirtyName *ui.Signal[bool]
-	outline   *ui.Signal[float64]
+	tool       *ui.Signal[Tool]
+	slot       *ui.Signal[int] // hotbar slot 0..8
+	hotbar     *ui.Signal[[9]engine.ID]
+	layer      *ui.Signal[int]
+	planeMode  *ui.Signal[bool]
+	envName    *ui.Signal[string]
+	playing    *ui.Signal[bool]
+	status     *ui.Signal[string]
+	spriteSel  *ui.Signal[string]
+	lightCol   *ui.Signal[string]
+	lightInt   *ui.Signal[float64]
+	sunAz      *ui.Signal[float64]
+	sunEl      *ui.Signal[float64]
+	exposure   *ui.Signal[float64]
+	quality    *ui.Signal[bool] // high quality bake when idle
+	dirtyName  *ui.Signal[bool]
+	outline    *ui.Signal[float64]
+	camAngle   *ui.Signal[float64] // the camera's angle, for the sun dial
+	layerGauge ui.Element
 
 	ctx    *ui.Context
 	viewEl ui.Element
@@ -224,6 +226,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.quality = ui.NewSignal(true)
 	e.dirtyName = ui.NewSignal(false)
 	e.outline = ui.NewSignal(0.35)
+	e.camAngle = ui.NewSignal(s.Camera.Angle)
 	e.gpuOn = ui.NewSignal(true)
 	e.insideName = ui.NewSignal("")
 	e.rot = ui.NewSignal(0)

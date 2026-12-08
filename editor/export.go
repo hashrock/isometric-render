@@ -145,15 +145,18 @@ func writePNG(path string, img image.Image) error {
 
 // exportButton is the toolbar's Export button and its panel.
 func (e *Editor) exportButton() {
-	btn := ui.Button(func() string {
-		if p := e.exporting.Get(); p >= 0 {
-			return fmt.Sprintf("Exporting %d%%", int(p*100))
-		}
-		return "Export…"
-	}).Label("Export").OnClick(func() {
+	btn := ui.Button("").Label("Export").Tooltip("Export a PNG or GIF").Style(s.Height(30)).OnClick(func() {
 		if e.exporting.Peek() < 0 {
 			e.exportOpen.Set(!e.exportOpen.Peek())
 		}
+	}).Children(func() {
+		ui.Icon(icon("image-down")).Style(s.Width(16), s.Height(16))
+		ui.Text(func() string {
+			if p := e.exporting.Get(); p >= 0 {
+				return fmt.Sprintf("%d%%", int(p*100))
+			}
+			return "Export"
+		}).Style(s.NoWrap(true))
 	})
 	ui.Popover(btn, e.exportOpen, func(panel ui.Element) {
 		ui.Column().Style(s.Width(260), s.Gap(8), s.Padding(4)).Children(func() {

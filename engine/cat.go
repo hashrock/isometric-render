@@ -6,195 +6,303 @@ import (
 	"math"
 )
 
-// The black cat: a small voxel model (voxels an eighth of a cell), drawn
-// into a sprite sheet in the "dir8" layout: 8 rows, one per screen
-// heading (row r faces r×45° on the screen, 0 right, 90 down), and 5
-// columns: standing, then a walk cycle of 4.
+// The black cat: a rig of voxel blocks (a voxel is an eighth of a cell),
+// each turning at its joint, drawn into a sprite sheet in the "dir8"
+// layout: 8 rows, one per screen heading (row r faces r×45° on the
+// screen, 0 right, 90 down), and 12 columns: standing, a trot of 8, and
+// a jump of 3 (rising, at the top, coming down).
+//
+// The trot moves its parts out of step: the diagonal legs swing in
+// pairs, the hind ones a little behind the front; the hips rise after
+// the shoulders, the head after the hips, and the tail's wave runs down
+// it from the root.
 
 const (
 	catVox    = 1.0 / 8 // a voxel, in cells
 	catPPU    = 24      // art pixels per cell height
-	catW      = 76      // frame size, art pixels
-	catH      = 88
-	catFootY  = 20 // the feet, art pixels above the frame's bottom
-	catFrames = 5
-	// the model's grid: x along the body (tail -x, head +x), y across, z up
-	catNX, catNY, catNZ = 22, 10, 18
-	catOX, catOY        = 4, 2 // grid index of model x 0, y 0
+	catW      = 108     // frame size, art pixels
+	catH      = 104
+	catFootY  = 24 // the feet, art pixels above the frame's bottom
+	catBodyW  = 76 // how wide it stands, for its shadow
+	catWalk   = 8
+	catJump   = 3
+	catFrames = 1 + catWalk + catJump
 )
 
-var catColors = [...]color.RGBA{
-	1: {0x34, 0x30, 0x3d, 255}, // fur: the cat is all black
+// fur: the cat is all black
+var catFur = color.RGBA{0x34, 0x30, 0x3d, 255}
+
+// xform places a part: its axes (columns of a rotation) and its origin,
+// in the model's voxels (x along the body to the head, y across, z up,
+// the feet's middle at the origin).
+type xform struct {
+	ax [3]Vec3
+	o  Vec3
 }
 
-type catModel [catNX][catNY][catNZ]uint8
+var ident = xform{ax: [3]Vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
 
-func (m *catModel) set(x, y, z int, c uint8) {
-	x, y = x+catOX, y+catOY
-	if x >= 0 && y >= 0 && z >= 0 && x < catNX && y < catNY && z < catNZ {
-		m[x][y][z] = c
+func (t xform) at(p Vec3) Vec3 {
+	return t.o.Add(t.ax[0].Mul(p.X)).Add(t.ax[1].Mul(p.Y)).Add(t.ax[2].Mul(p.Z))
+}
+
+func (t xform) dir(p Vec3) Vec3 {
+	return t.ax[0].Mul(p.X).Add(t.ax[1].Mul(p.Y)).Add(t.ax[2].Mul(p.Z))
+}
+
+// then is t moved to its point p and turned by r there: a child's frame.
+func (t xform) then(p Vec3, r [3]Vec3) xform {
+	return xform{ax: [3]Vec3{t.dir(r[0]), t.dir(r[1]), t.dir(r[2])}, o: t.at(p)}
+}
+
+// pitch turns about y, raising +x (and swinging a leg's foot forward)
+// for positive degrees.
+func pitch(deg float64) [3]Vec3 {
+	a := deg * math.Pi / 180
+	c, s := math.Cos(a), math.Sin(a)
+	return [3]Vec3{{c, 0, s}, {0, 1, 0}, {-s, 0, c}}
+}
+
+// yaw turns about z, +x toward +y.
+func yaw(deg float64) [3]Vec3 {
+	a := deg * math.Pi / 180
+	c, s := math.Cos(a), math.Sin(a)
+	return [3]Vec3{{c, s, 0}, {-s, c, 0}, {0, 0, 1}}
+}
+
+func turn(a, b [3]Vec3) [3]Vec3 {
+	t := xform{ax: a}
+	return [3]Vec3{t.dir(b[0]), t.dir(b[1]), t.dir(b[2])}
+}
+
+// catBox is one block of the rig, a box in its part's frame.
+type catBox struct {
+	t        xform
+	lo, hi   Vec3 // in the part's frame
+	min, max Vec3 // its bounds in the model, for culling
+}
+
+func (b *catBox) bound() {
+	b.min, b.max = V(math.Inf(1), math.Inf(1), math.Inf(1)), V(math.Inf(-1), math.Inf(-1), math.Inf(-1))
+	for i := range 8 {
+		p := b.t.at(V(pick(i&1, b.lo.X, b.hi.X), pick(i&2, b.lo.Y, b.hi.Y), pick(i&4, b.lo.Z, b.hi.Z)))
+		b.min = V(math.Min(b.min.X, p.X), math.Min(b.min.Y, p.Y), math.Min(b.min.Z, p.Z))
+		b.max = V(math.Max(b.max.X, p.X), math.Max(b.max.Y, p.Y), math.Max(b.max.Z, p.Z))
 	}
 }
 
-func (m *catModel) box(x0, y0, z0, x1, y1, z1 int, c uint8) {
-	for x := x0; x <= x1; x++ {
-		for y := y0; y <= y1; y++ {
-			for z := z0; z <= z1; z++ {
-				m.set(x, y, z, c)
-			}
-		}
+func pick(bit int, a, b float64) float64 {
+	if bit != 0 {
+		return b
 	}
+	return a
 }
 
-// newCat builds the cat facing +x at walk frame f (0 standing, 1..4 walking).
-func newCat(f int) *catModel {
-	m := &catModel{}
-	// body, its upper long edges rounded
-	m.box(0, 0, 4, 10, 5, 8, 1)
-	for x := 0; x <= 10; x++ {
-		m.set(x, 0, 8, 0)
-		m.set(x, 5, 8, 0)
-	}
-	// legs: diagonal pairs step together
-	step := [...]int{0, 1, 0, -1, 0}[f]
-	lift := [...][2]bool{{}, {}, {true, false}, {}, {false, true}}[f]
-	for i, l := range [...]struct{ x, y, pair int }{{8, 0, 0}, {1, 4, 0}, {8, 4, 1}, {1, 0, 1}} {
-		_ = i
-		dx := step
-		if l.pair == 1 {
-			dx = -step
-		}
-		z0 := 0
-		if lift[l.pair] {
-			z0 = 1
-		}
-		m.box(l.x+dx, l.y, z0, l.x+dx+1, l.y+1, 3, 1)
-	}
-	// head, its corners rounded
-	m.box(10, -1, 6, 15, 6, 12, 1)
-	for _, y := range []int{-1, 6} {
-		for _, z := range []int{6, 12} {
-			for x := 10; x <= 15; x++ {
-				m.set(x, y, z, 0)
-			}
-		}
-	}
-	// muzzle
-	m.box(16, 1, 7, 16, 4, 8, 1)
-	// ears: pointed
-	for _, e := range [][3]int{{-1, 0, 1}, {6, 5, -1}} {
-		y0, y1, in := e[0], e[1], e[2]
-		m.box(11, min(y0, y0+2*in), 13, 12, max(y0, y0+2*in), 13, 1)
-		m.box(11, min(y0, y1), 14, 12, max(y0, y1), 14, 1)
-		m.box(11, y0, 15, 12, y0, 15, 1)
-	}
-	// tail: up from the back, curling forward, swaying as it walks
-	sway := [...]int{0, 1, 0, -1, 0}[f]
-	m.box(-1, 2, 7, -1, 3, 8, 1)
-	m.box(-2, 2, 8, -2, 3, 10, 1)
-	m.box(-2, 2+sway, 11, -2, 3+sway, 13, 1)
-	m.box(-1, 2+sway, 14, 0, 3+sway, 14, 1)
-	return m
-}
-
-// trace casts a ray through the model from o along d (model voxel units)
-// and returns the color index hit and the face's normal axis and sign.
-func (m *catModel) trace(o, d Vec3) (uint8, int, float64) {
-	p := [3]float64{o.X + catOX, o.Y + catOY, o.Z}
-	dir := [3]float64{d.X, d.Y, d.Z}
-	n := [3]int{catNX, catNY, catNZ}
-	// enter the grid's box
-	t0, t1 := 0.0, math.Inf(1)
+// hit intersects the ray o + t·d with the box: the distance and the
+// face's normal, in the model.
+func (b *catBox) hit(o, d Vec3) (float64, Vec3, bool) {
+	q := o.Sub(b.t.o)
+	lo := [3]float64{b.lo.X, b.lo.Y, b.lo.Z}
+	hi := [3]float64{b.hi.X, b.hi.Y, b.hi.Z}
+	t0, t1 := math.Inf(-1), math.Inf(1)
+	axis, sign := 0, 1.0
 	for a := range 3 {
-		if math.Abs(dir[a]) < 1e-12 {
-			if p[a] < 0 || p[a] > float64(n[a]) {
-				return 0, 0, 0
+		p, v := q.Dot(b.t.ax[a]), d.Dot(b.t.ax[a])
+		if math.Abs(v) < 1e-12 {
+			if p < lo[a] || p > hi[a] {
+				return 0, Vec3{}, false
 			}
 			continue
 		}
-		ta, tb := (0-p[a])/dir[a], (float64(n[a])-p[a])/dir[a]
+		ta, tb := (lo[a]-p)/v, (hi[a]-p)/v
+		sg := -1.0
 		if ta > tb {
 			ta, tb = tb, ta
+			sg = 1
 		}
-		t0, t1 = math.Max(t0, ta), math.Min(t1, tb)
+		if ta > t0 {
+			t0, axis, sign = ta, a, sg
+		}
+		t1 = math.Min(t1, tb)
 	}
-	if t0 >= t1 {
-		return 0, 0, 0
+	if t0 > t1 || t1 < 0 {
+		return 0, Vec3{}, false
 	}
-	var c [3]int
-	var step [3]int
-	var next, delta [3]float64
-	for a := range 3 {
-		q := p[a] + dir[a]*(t0+1e-7)
-		c[a] = min(max(int(math.Floor(q)), 0), n[a]-1)
-		switch {
-		case dir[a] > 0:
-			step[a], next[a], delta[a] = 1, (float64(c[a]+1)-p[a])/dir[a], 1/dir[a]
-		case dir[a] < 0:
-			step[a], next[a], delta[a] = -1, (float64(c[a])-p[a])/dir[a], -1/dir[a]
-		default:
-			next[a], delta[a] = math.Inf(1), math.Inf(1)
+	return t0, b.t.ax[axis].Mul(sign), true
+}
+
+// catPose is where the rig's joints are.
+type catPose struct {
+	chest, hips  float64       // heights of the shoulders and hips, voxels
+	sway         float64       // the body's turn, degrees
+	legs         [4][2]float64 // front left, front right, hind left, hind right: swing and bend, degrees
+	nod, headBob float64
+	tail         [4][2]float64 // each piece's pitch (from the last) and yaw, degrees
+}
+
+// catPoseAt returns frame f's pose: 0 standing, 1..8 the trot, then the
+// jump.
+func catPoseAt(f int) catPose {
+	var p catPose
+	switch {
+	case f == 0:
+		p.legs = [4][2]float64{{0, 0}, {0, 0}, {14, -24}, {14, -24}}
+		p.tail = [4][2]float64{{28, 0}, {-22, 0}, {-30, 0}, {-38, 0}}
+	case f <= catWalk:
+		ph := float64(f-1) / catWalk * 2 * math.Pi
+		const lag = 0.55 // the hind legs follow the front ones
+		leg := func(psi, reach, rest, fold float64) [2]float64 {
+			lift := math.Pow(math.Max(0, math.Cos(psi)), 1.4) // swinging forward, off the ground
+			return [2]float64{rest + reach*math.Sin(psi), -fold*lift + (-rest * 1.7)}
+		}
+		p.legs[0] = leg(ph, 30, 0, 75)
+		p.legs[3] = leg(ph+lag, 26, 14, 60)
+		p.legs[1] = leg(ph+math.Pi, 30, 0, 75)
+		p.legs[2] = leg(ph+math.Pi+lag, 26, 14, 60)
+		// a bounce each step: the shoulders, then the hips, then the head
+		p.chest = 0.75 * math.Cos(2*ph)
+		p.hips = 0.75 * math.Cos(2*ph-0.9)
+		p.headBob = 0.6 * math.Cos(2*ph-1.5)
+		p.nod = 5 * math.Sin(2*ph-1.7)
+		p.sway = 4 * math.Sin(ph-0.6)
+		for i := range p.tail {
+			p.tail[i][1] = (8 + 6*float64(i)) * math.Sin(ph-0.8*float64(i+1))
+		}
+		p.tail[0][0] = 38 + 6*math.Cos(2*ph-2)
+		p.tail[1][0], p.tail[2][0], p.tail[3][0] = -14, -24, -32
+	default:
+		switch f - 1 - catWalk {
+		case 0: // rising: pushed off with the hind legs, the front ones tucked
+			p.chest, p.hips = 1.8, -0.9
+			p.legs = [4][2]float64{{62, -100}, {54, -105}, {-52, 10}, {-60, 14}}
+			p.nod = -10
+			p.tail = [4][2]float64{{66, 0}, {10, 4}, {6, 6}, {4, 6}}
+		case 1: // at the top: drawn into a ball
+			p.chest, p.hips = 1.2, 1.4
+			p.legs = [4][2]float64{{70, -135}, {64, -130}, {62, -125}, {56, -120}}
+			p.nod = -4
+			p.tail = [4][2]float64{{80, 0}, {-30, 8}, {-34, 10}, {-38, 10}}
+		default: // coming down: the front paws reach for the ground
+			p.chest, p.hips = -1.2, 1.4
+			p.legs = [4][2]float64{{42, 6}, {34, 4}, {40, -110}, {32, -105}}
+			p.nod = 10
+			p.tail = [4][2]float64{{8, 0}, {-8, -6}, {-14, -8}, {-20, -8}}
 		}
 	}
-	axis := 0
-	// the entry face
-	for a := range 3 {
-		if math.Abs(dir[a]) > 1e-12 {
-			ta := (0 - p[a]) / dir[a]
-			if dir[a] < 0 {
-				ta = (float64(n[a]) - p[a]) / dir[a]
+	return p
+}
+
+// catRig builds the cat's blocks in pose p, facing +x.
+func catRig(p catPose) []catBox {
+	var bs []catBox
+	add := func(t xform, lo, hi Vec3) {
+		b := catBox{t: t, lo: lo, hi: hi}
+		b.bound()
+		bs = append(bs, b)
+	}
+	// the body: its shoulders at x 1.5, its hips at x −5.5
+	const span = 7.0
+	mid := 6.5 + (p.chest+p.hips)/2
+	body := ident.then(V(-1, 0, mid), turn(yaw(p.sway), pitch(math.Atan2(p.chest-p.hips, span)*180/math.Pi)))
+	add(body, V(-6.5, -3, -2.5), V(4.5, 3, 1.5)) // the upper edges rounded:
+	add(body, V(-6.5, -2, 1.5), V(4.5, 2, 2.5))
+	// legs: a thigh and a shin, turning at the shoulder or hip and the knee
+	for i, l := range p.legs {
+		x, y := 2.5, -2.0 // front left
+		if i >= 2 {
+			x = -4.5
+		}
+		if i%2 == 1 {
+			y = 2
+		}
+		thigh := body.then(V(x, y, -1.5), pitch(l[0]))
+		add(thigh, V(-1, -1, -2.6), V(1, 1, 0.5))
+		shin := thigh.then(V(0, 0, -2.6), pitch(l[1]))
+		add(shin, V(-0.9, -0.9, -2.4), V(0.9, 0.9, 0.2))
+	}
+	// the head, a little behind the body's bounce, its corners rounded
+	head := body.then(V(4, 0, 0.5+p.headBob), turn(pitch(-math.Atan2(p.chest-p.hips, span)*180/math.Pi*0.7), pitch(-p.nod)))
+	add(head, V(-1, -4, 0.5), V(5, 4, 5.5))
+	add(head, V(-1, -3, -0.5), V(5, 3, 6.5))
+	add(head, V(5, -2, 0.5), V(6, 2, 2.5)) // the muzzle
+	for _, sd := range []float64{-1, 1} {
+		for k := range 3 {
+			w := 3 - float64(k) // the ear narrows to its tip
+			y0, y1 := 4-w, 4.0
+			if sd < 0 {
+				y0, y1 = -4, -4+w
 			}
-			if math.Abs(ta-t0) < 1e-9 {
-				axis = a
-			}
+			add(head, V(0, y0, 6.5+float64(k)), V(2, y1, 7.5+float64(k)))
 		}
 	}
-	for range 200 {
-		if v := m[c[0]][c[1]][c[2]]; v != 0 {
-			return v, axis, -float64(step[axis])
-		}
-		axis = 0
-		if next[1] < next[axis] {
-			axis = 1
-		}
-		if next[2] < next[axis] {
-			axis = 2
-		}
-		c[axis] += step[axis]
-		if c[axis] < 0 || c[axis] >= n[axis] {
-			return 0, 0, 0
-		}
-		next[axis] += delta[axis]
+	// the tail, from the back of the hips, each piece following the last
+	t := body.then(V(-6.5, 0, 1.2), pitch(0))
+	for _, s := range p.tail {
+		// the root leans back from straight up (a positive pitch tilts +z
+		// toward -x); the rest curl on from the last
+		t = t.then(V(0, 0, 0), turn(yaw(s[1]), pitch(s[0])))
+		add(t, V(-0.8, -0.8, -0.3), V(0.8, 0.8, 2.3))
+		t = t.then(V(0, 0, 2), pitch(0))
 	}
-	return 0, 0, 0
+	return bs
 }
 
 // catDef is the black cat's sprite, at the old scale (Upgrade halves PPU).
 func catDef() SpriteDef {
-	return SpriteDef{Name: "cat", Src: "builtin:cat", Layout: "dir8", FPS: 8, PPU: catPPU * Scale, FootY: catFootY}
+	return SpriteDef{Name: "cat", Src: "builtin:cat", Layout: "dir8", FPS: 14, PPU: catPPU * Scale, FootY: catFootY, Walk: catWalk, Jump: catJump, BodyW: catBodyW}
 }
 
 // catSheet draws the cat's sprite sheet.
 func catSheet() *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, catW*catFrames, catH*8))
-	models := make([]*catModel, catFrames)
-	for f := range models {
-		models[f] = newCat(f)
+	rigs := make([][]catBox, catFrames)
+	for f := range rigs {
+		rigs[f] = catRig(catPoseAt(f))
 	}
 	s := catPPU / K                // art pixels per cell, along a screen axis's half tile
 	dw := Vec3{1, 1, 1 / K}.Norm() // toward the viewer, camera angle 0
+	fur := Vec3{srgbToLinear(float64(catFur.R) / 255), srgbToLinear(float64(catFur.G) / 255), srgbToLinear(float64(catFur.B) / 255)}
 	const ss = 4
 	for r := range 8 {
 		phi := float64(r*45-45) * math.Pi / 180
 		c, sn := math.Cos(phi), math.Sin(phi)
-		// world to model: undo the heading, center the body on the feet
+		// world to model and back: undo the heading, in voxels
 		toModel := func(v Vec3) Vec3 {
 			return Vec3{(c*v.X + sn*v.Y) / catVox, (-sn*v.X + c*v.Y) / catVox, v.Z / catVox}
 		}
+		toWorld := func(m Vec3) Vec3 {
+			return Vec3{(c*m.X - sn*m.Y) * catVox, (sn*m.X + c*m.Y) * catVox, m.Z * catVox}
+		}
+		// the art pixel a model point is seen at
+		toPx := func(m Vec3) (float64, float64) {
+			w := toWorld(m)
+			g := w.Sub(dw.Mul(w.Z / dw.Z))
+			return (g.X-g.Y)*s + catW/2, (g.X+g.Y)*s/2 + (catH - catFootY)
+		}
 		d := toModel(dw.Mul(-1))
-		for f, m := range models {
+		for f, bs := range rigs {
+			// each block's box on the picture
+			type span struct{ x0, y0, x1, y1 float64 }
+			boxes := make([]span, len(bs))
+			for i, b := range bs {
+				sp := span{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+				for k := range 8 {
+					x, y := toPx(V(pick(k&1, b.min.X, b.max.X), pick(k&2, b.min.Y, b.max.Y), pick(k&4, b.min.Z, b.max.Z)))
+					sp = span{math.Min(sp.x0, x), math.Min(sp.y0, y), math.Max(sp.x1, x), math.Max(sp.y1, y)}
+				}
+				boxes[i] = sp
+			}
 			for py := range catH {
 				for px := range catW {
+					var near []int
+					for i, sp := range boxes {
+						if float64(px+1) >= sp.x0 && float64(px) <= sp.x1 && float64(py+1) >= sp.y0 && float64(py) <= sp.y1 {
+							near = append(near, i)
+						}
+					}
+					if len(near) == 0 {
+						continue
+					}
 					var acc Vec3
 					cov := 0.0
 					for j := range ss {
@@ -203,27 +311,27 @@ func catSheet() *image.RGBA {
 							a := (float64(px) + (float64(i)+0.5)/ss - catW/2) / s
 							b := (float64(py) + (float64(j)+0.5)/ss - (catH - catFootY)) / (s / 2)
 							g := Vec3{(a + b) / 2, (b - a) / 2, 0}
-							o := toModel(g.Add(dw.Mul(4))).Add(Vec3{7.5, 3, 0})
-							v, axis, sign := m.trace(o, d)
-							if v == 0 {
+							o := toModel(g.Add(dw.Mul(4)))
+							best, n := math.Inf(1), Vec3{}
+							for _, k := range near {
+								if t, nm, ok := bs[k].hit(o, d); ok && t < best {
+									best, n = t, nm
+								}
+							}
+							if math.IsInf(best, 1) {
 								continue
 							}
-							shade := 1.2 // the sheen on its back
-							if axis != 2 {
-								// the model normal, back in the world
-								nx, ny := 0.0, 0.0
-								if axis == 0 {
-									nx = sign
-								} else {
-									ny = sign
-								}
-								wx, wy := c*nx-sn*ny, sn*nx+c*ny
-								shade = 0.69 + 0.09*(wy-wx)
-							} else if sign < 0 {
-								shade = 0.4
+							// the face's normal in the world: light from above, and
+							// from the viewer's right
+							wx, wy := c*n.X-sn*n.Y, sn*n.X+c*n.Y
+							side := 0.69 + 0.09*(wy-wx)/math.Max(math.Hypot(wx, wy), 1e-9)
+							shade := side * (1 - math.Abs(n.Z))
+							if n.Z > 0 {
+								shade += 1.2 * n.Z // the sheen on its back
+							} else {
+								shade += 0.4 * -n.Z
 							}
-							col := catColors[v]
-							acc = acc.Add(Vec3{srgbToLinear(float64(col.R) / 255), srgbToLinear(float64(col.G) / 255), srgbToLinear(float64(col.B) / 255)}.Mul(shade))
+							acc = acc.Add(fur.Mul(shade))
 							cov++
 						}
 					}

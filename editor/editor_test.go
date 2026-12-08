@@ -533,7 +533,7 @@ func TestExport(t *testing.T) {
 		t.Fatal("export still shows progress")
 	}
 	// the export panel opens from the toolbar
-	if err := r.tt.Click("Export…"); err != nil {
+	if err := r.tt.Click("Export"); err != nil {
 		t.Fatal(err)
 	}
 	r.steps(2)
@@ -584,7 +584,7 @@ func TestExportGIF(t *testing.T) {
 	if len(g.Image) != 13 || g.Image[0].Bounds().Dx() != r.e.viewPx[0] {
 		t.Fatalf("%d frames of %v", len(g.Image), g.Image[0].Bounds())
 	}
-	if err := r.tt.Click("Export…"); err != nil {
+	if err := r.tt.Click("Export"); err != nil {
 		t.Fatal(err)
 	}
 	r.steps(2)

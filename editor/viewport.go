@@ -55,6 +55,9 @@ func (e *Editor) update(in *game.Input) {
 	if math.Abs(e.angleTo-cam.Angle) < 0.05 {
 		cam.Angle = e.angleTo
 	}
+	if e.camAngle.Peek() != cam.Angle {
+		e.camAngle.Set(cam.Angle)
+	}
 	z := cam.Zoom + (e.zoomTo-cam.Zoom)*0.25
 	if math.Abs(e.zoomTo-z) < 0.01 {
 		z = e.zoomTo
@@ -400,7 +403,7 @@ func (e *Editor) togglePlay() {
 	if e.playing.Peek() {
 		e.playing.Set(false)
 		if h := e.hero(); h != nil {
-			h.Moving = false
+			h.Moving, h.Air = false, 0
 		}
 		return
 	}
@@ -514,6 +517,10 @@ func (e *Editor) playUpdate(in *game.Input) {
 		h.Pos.Z = math.Floor(h.Pos.Z)
 		e.vel.Z = 0
 	}
+	h.Air = 0
+	if !e.onGround {
+		h.Air = e.vel.Z
+	}
 	if h.Pos.Z < -20 { // fell off the world
 		h.Pos = engine.V(float64(e.Scene.World.W)/2, float64(e.Scene.World.D)/2, float64(e.Scene.World.H))
 	}
@@ -573,9 +580,9 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 // composite draws the sprites over the frame into the bitmap.
 func (e *Editor) composite(f *renderResult) {
 	sp, _ := e.Scene.Sprites()
-	key := fmt.Sprintf("%p %d", f, int(e.now*12))
+	key := fmt.Sprintf("%p %d", f, int(e.now*24))
 	for _, en := range e.Scene.Entities {
-		key += fmt.Sprintf("|%.3f,%.3f,%.3f,%.0f,%v", en.Pos.X, en.Pos.Y, en.Pos.Z, en.Facing, en.Moving)
+		key += fmt.Sprintf("|%.3f,%.3f,%.3f,%.0f,%v,%.0f", en.Pos.X, en.Pos.Y, en.Pos.Z, en.Facing, en.Moving, en.Air)
 	}
 	if key == e.compKey && e.bmp != nil {
 		return

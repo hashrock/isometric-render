@@ -351,7 +351,7 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		light = light.Add(engine.V(e.Glow, e.Glow, e.Glow))
 		tint[i], tint[i+1], tint[i+2] = float32(light.X), float32(light.Y), float32(light.Z)
 		if e.Shadow == nil || *e.Shadow {
-			tint[i+3] = float32(math.Max(0.32*scale*float64(fr.W)/sp.Def.PPU, 0.2))
+			tint[i+3] = float32(math.Max(sp.Def.ShadowR(fr.W, scale), 0.2))
 		}
 		feet[i], feet[i+1], feet[i+2], feet[i+3] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z), float32(foot)
 		n++
