@@ -920,3 +920,153 @@ func TestAnimatedPart(t *testing.T) {
 		t.Fatalf("after removing a frame the placed copy is %d (was %d), %d frames", v, id, w.Palette[v].Frames)
 	}
 }
+
+// TestMain keeps the tests off the user's own library.
+func TestMain(m *testing.M) {
+	dir, _ := os.MkdirTemp("", "isoforge-library")
+	os.Setenv("ISOFORGE_LIBRARY", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// stonePart opens a new animated part cut from stone on its stage, one
+// voxel carved in its second frame.
+func stonePart(r *rig) {
+	stone := r.e.Scene.World.Named("stone")
+	hb := r.e.hotbar.Peek()
+	hb[r.e.slot.Peek()] = stone
+	r.e.hotbar.Set(hb)
+	r.e.palTab.Set(1)
+	r.steps(1)
+	if err := r.tt.Click("New part"); err != nil {
+		r.t.Fatal(err)
+	}
+	r.steps(2)
+	if err := r.tt.Click("Add a frame: a copy of this one, after it"); err != nil {
+		r.t.Fatal(err)
+	}
+	a := r.e.stage.at
+	r.click(engine.V(float64(a[0])+0.9, float64(a[1])+0.9, float64(a[2])+1), 1)
+	r.steps(1)
+}
+
+// TestLibrary: a part saved to My library shows in another scene's Parts
+// tab, and a click adds it to that scene's palette and hotbar.
+func TestLibrary(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ISOFORGE_LIBRARY", dir)
+	r := newRig(t, flat())
+	stonePart(r)
+	if err := r.tt.Click("Save to library: keep this part for every scene"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	r.shot("part-stage-library")
+	b, err := os.ReadFile(filepath.Join(dir, "stone-part.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := engine.ParsePart(r.e.Scene.World.Palette, string(b)); err != nil || len(d.More) != 1 || d.FPS <= 0 {
+		t.Fatalf("the library file has %d more frames at %g fps (%v)", len(d.More), d.FPS, err)
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	if _, ok := r.tt.Find("Library: stone-part"); !ok {
+		t.Fatal("the saved part is not in MY LIBRARY")
+	}
+
+	// another scene
+	r2 := newRig(t, flat())
+	w := r2.e.Scene.World
+	if w.Named("stone-part") != 0 {
+		t.Fatal("the new scene has the part already")
+	}
+	r2.e.palTab.Set(1)
+	r2.steps(2)
+	r2.shot("parts-library")
+	if err := r2.tt.Click("Library: stone-part"); err != nil {
+		t.Fatal(err)
+	}
+	r2.steps(1)
+	id := w.Named("stone-part")
+	if id == 0 || r2.e.currentBlock() != id || w.Palette[id].Frames != 2 {
+		t.Fatalf("clicking the library part gave entry %d, hotbar %d", id, r2.e.currentBlock())
+	}
+	n := len(w.Palette)
+	r2.tt.Click("Library: stone-part") // again: chooses the one there
+	r2.steps(1)
+	if len(w.Palette) != n {
+		t.Fatal("a second click added the part again")
+	}
+	r2.shot("parts-library-chosen")
+	// the hotbar holds a part: New part copies it
+	if _, ok := r2.tt.Find("Copy “stone-part” as a new part"); !ok {
+		t.Fatal("the New part button does not say it copies")
+	}
+
+	// a part of materials the scene lacks is skipped
+	os.WriteFile(filepath.Join(dir, "odd.txt"), []byte("name: odd\nlegend: m=unobtanium\nlayer 0\nmmmm\nmmmm\nmmmm\nmmmm\n"), 0o644)
+	r2.e.loadLibrary()
+	r2.steps(1)
+	n = len(w.Palette)
+	if err := r2.tt.Click("Library: odd"); err != nil {
+		t.Fatal(err)
+	}
+	r2.steps(1)
+	if len(w.Palette) != n || w.Named("odd") != 0 {
+		t.Fatal("a part of a missing material was added")
+	}
+}
+
+// TestPartExportImport: a part's text, as exported, dropped on another
+// scene adds the same part, and puts it in the hotbar.
+func TestPartExportImport(t *testing.T) {
+	r := newRig(t, flat())
+	stonePart(r)
+	name, text, err := r.e.stagePartText()
+	if err != nil || name != "stone-part" {
+		t.Fatal(name, err)
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	src := r.e.Scene.World
+	sid := src.Named(name)
+	if got := src.PartText(sid); got != text {
+		t.Fatalf("the exported text differs from the part's:\n%s\nvs\n%s", text, got)
+	}
+	f := filepath.Join(t.TempDir(), "stone-part.txt")
+	os.WriteFile(f, []byte(text), 0o644)
+
+	r2 := newRig(t, flat())
+	r2.e.dropFiles([]string{f})
+	r2.steps(2)
+	w := r2.e.Scene.World
+	id := w.Named(name)
+	if id == 0 || r2.e.currentBlock() != id || r2.e.palTab.Peek() != 1 {
+		t.Fatalf("the dropped part is entry %d, hotbar %d", id, r2.e.currentBlock())
+	}
+	if w.PartText(id) != text {
+		t.Fatal("the imported part differs")
+	}
+	for k := range 2 {
+		if string(w.Palette[w.FrameOf(id, k)].Part) != string(src.Palette[src.FrameOf(sid, k)].Part) {
+			t.Fatalf("frame %d differs", k)
+		}
+	}
+	// dropped again: written over, not added twice
+	n := len(w.Palette)
+	r2.e.dropFiles([]string{f})
+	if len(w.Palette) != n {
+		t.Fatal("a second drop added the part again")
+	}
+	r2.e.Undo()
+	r2.e.Undo()
+	if r2.e.Scene.World.Named(name) != 0 {
+		t.Fatal("undo did not take the import back")
+	}
+}

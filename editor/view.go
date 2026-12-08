@@ -202,7 +202,7 @@ func (e *Editor) leftPanel() {
 						ui.Text(l[1]).Style(small)
 					})
 				}
-				ui.Text("Drop a scene (.json) on the view to open it").Style(small, s.MarginTop(4))
+				ui.Text("Drop a scene (.json) on the view to open it, or a part (.txt) to add it").Style(small, s.MarginTop(4))
 			})
 		}).Style(s.Width(s.Fill))
 	})
@@ -287,7 +287,7 @@ func (e *Editor) rightPanel() {
 // stageBar shows the prefab on its stage: its name, its size, and the
 // ways back.
 func (e *Editor) stageBar() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(42), s.PaddingX(12), s.Gap(10), s.Align(s.Center),
+	ui.Row().Style(s.Width(s.Fill), s.Height(42), s.PaddingX(12), s.Gap(6), s.Align(s.Center),
 		s.Background(s.RGBA(70, 190, 120, 0.16)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.RGBA(120, 230, 160, 0.5))).Children(func() {
 		ui.Icon(icon("package-open")).Style(s.Width(16), s.Height(16), s.TextColor(s.RGB(120, 230, 160)))
 		ui.Text(func() string {
@@ -299,9 +299,21 @@ func (e *Editor) stageBar() {
 		ui.Show(e.stagePart.Get, func() { e.frameBar() })
 		ui.Show(func() bool { return !e.stagePart.Get() }, func() { e.stageSize() })
 		ui.Spacer()
-		ui.Button("").Label("Discard").Tooltip("Leave it as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
-			ui.Icon(icon("x")).Style(s.Width(14), s.Height(14))
-			ui.Text("Discard").Style(s.NoWrap(true))
+		ui.Show(e.stagePart.Get, func() {
+			if e.LibraryDir != "" {
+				iconButton("library-big", "Save to library: keep this part for every scene", func() { e.SaveToLibrary() })
+			}
+			iconButton("file-down", "Export… the part as a text file", func() { e.exportPart() })
+		})
+		ui.Show(func() bool { return !e.stagePart.Get() }, func() {
+			ui.Button("").Label("Discard").Tooltip("Leave it as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
+				ui.Icon(icon("x")).Style(s.Width(14), s.Height(14))
+				ui.Text("Discard").Style(s.NoWrap(true))
+			})
+		})
+		ui.Show(e.stagePart.Get, func() {
+			// the part's bar is full of frame controls: Discard as an icon
+			iconButton("x", "Discard", func() { e.LeaveStage(false) })
 		})
 		ui.PrimaryButton("").Label("Done").Tooltip("Write it back: every copy follows").OnClick(func() { e.LeaveStage(true) }).Children(func() {
 			ui.Icon(icon("check")).Style(s.Width(14), s.Height(14))
@@ -323,8 +335,8 @@ func (e *Editor) frameBar() {
 		ui.Icon(icon("film")).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
 		ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
 			btn("chevron-left", "Previous frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()-1, true) })
-			ui.Text(func() string { return fmt.Sprintf("Frame %d / %d", e.frameIdx.Get()+1, e.frameCount.Get()) }).
-				Style(s.FontSize(12), s.TextColor(textMain), s.Width(84), s.TextAlign(s.Center))
+			ui.Text(func() string { return fmt.Sprintf("%d / %d", e.frameIdx.Get()+1, e.frameCount.Get()) }).
+				Style(s.FontSize(12), s.TextColor(textMain), s.Width(40), s.TextAlign(s.Center)).Tooltip("Frame shown / frames")
 			btn("chevron-right", "Next frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()+1, true) })
 		})
 		btn("copy-plus", "Add a frame: a copy of this one, after it", e.addFrame)
@@ -398,6 +410,8 @@ func (e *Editor) dropFiles(files []string) {
 				continue
 			}
 			e.LoadScene(sc, f)
+		case ".txt":
+			e.importPartFile(f)
 		}
 	}
 }
@@ -495,15 +509,7 @@ func (e *Editor) palette() {
 	ui.Segmented(e.palTab, "Blocks", "Parts", "Prefabs").Label("Palette").Style(s.Width(s.Fill))
 	ui.DynamicOn(func() [2]int { return [2]int{e.palTab.Get(), e.paletteVer.Get()} }, func(k [2]int) {
 		pal := e.Scene.World.Palette
-		choose := func(b engine.ID) {
-			hb := e.hotbar.Peek()
-			hb[e.slot.Peek()] = b
-			e.hotbar.Set(hb)
-			e.stamp.Set("")
-			if t := e.tool.Peek(); t != ToolPen && t != ToolRect {
-				e.tool.Set(ToolPen)
-			}
-		}
+		choose := e.choose
 		cell := func(b engine.ID, icon bool) {
 			var el ui.Element
 			el = ui.Box().Style(s.Width(46), s.Height(46), s.Radius(8),
@@ -563,18 +569,39 @@ func (e *Editor) palette() {
 				}
 				groups[tag] = append(groups[tag], engine.ID(i))
 			}
-			ui.Button("").Label("New part").Tooltip("Cut the block in the hotbar slot into 4×4×4 voxels and carve it, alone").
-				Style(s.Width(s.Fill)).OnClick(func() { e.NewPart() }).Children(func() {
-				ui.Icon(icon("plus")).Style(s.Width(14), s.Height(14))
+			copying := func() string {
+				if b := e.Scene.World.Block(e.hotbar.Get()[e.slot.Get()]); b != nil && b.IsPart() {
+					if d, _, ok := e.Scene.World.PartOf(e.hotbar.Get()[e.slot.Get()]); ok {
+						return d.Name
+					}
+				}
+				return ""
+			}
+			ui.Button("").Label("New part").Tooltip(func() string {
+				if copying() != "" {
+					return "Make a copy of the part in the hotbar slot under a new name, and carve it alone"
+				}
+				return "Cut the block in the hotbar slot into 4×4×4 voxels and carve it, alone"
+			}).Style(s.Width(s.Fill), s.Height(s.Auto), s.MinHeight(32), s.PaddingY(4)).OnClick(func() { e.NewPart() }).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if copying() != "" {
+						return icon("copy-plus")
+					}
+					return icon("plus")
+				}).Style(s.Width(14), s.Height(14))
 				ui.Text(func() string {
+					if n := copying(); n != "" {
+						return "Copy “" + n + "” as a new part"
+					}
 					name := "a block"
 					if b := e.Scene.World.Block(e.hotbar.Get()[e.slot.Get()]); b != nil {
 						name, _ = engine.SplitTurn(b.Name)
 					}
 					return "New part from " + name
-				}).Style(s.NoWrap(true))
+				}).Style(s.MaxLines(2), s.Shrink(1), s.MinWidth(0))
 			})
 			ui.Text("A part is one block cut into 4×4×4 voxels, for small furniture, trims and details.").Style(small)
+			e.libraryGroup()
 			for _, tag := range order {
 				title := strings.ToUpper(tag)
 				if tag == "mine" {
@@ -591,7 +618,7 @@ func (e *Editor) palette() {
 				}
 			}
 			if len(order) > 0 {
-				ui.Text("Click one to put it in the hotbar slot; double-click to edit it alone.").Style(small)
+				ui.Text("Click one to put it in the hotbar slot; double-click to edit it alone. New part copies the selected one.").Style(small)
 			}
 		case 2:
 			prefabs := e.Scene.Prefabs
@@ -654,7 +681,7 @@ func (e *Editor) partTile(b engine.ID, choose func(engine.ID)) {
 			}
 			return s.Hex("#262b37")
 		}), s.Hover(s.Background(s.Hex("#323849")))).
-		Label(name).Tooltip(name).
+		Label(name).Tooltip(name+" — click: to hotbar · double-click: edit · New part copies the selected one").
 		OnClick(func() { choose(b) }).
 		OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {
@@ -677,4 +704,73 @@ func lookAmount(l engine.Look) float64 {
 		return 1
 	}
 	return l.Amount
+}
+
+// libraryGroup is My library in the Parts tab: the parts kept on disk for
+// every scene, those not in this scene yet too.
+func (e *Editor) libraryGroup() {
+	if e.LibraryDir == "" {
+		return
+	}
+	ui.Row().Style(s.Gap(5), s.Align(s.Center), s.MarginTop(6)).Children(func() {
+		ui.Icon(icon("library-big")).Style(s.Width(12), s.Height(12), s.TextColor(textDim))
+		ui.Text("MY LIBRARY").Style(small)
+	})
+	lib := e.library
+	if len(lib) == 0 {
+		ui.Text("Empty. On a part's stage, “Save to library” keeps it for every scene.").Style(small)
+		return
+	}
+	for row := 0; row < len(lib); row += 3 {
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			for _, p := range lib[row:min(row+3, len(lib))] {
+				e.libTile(p)
+			}
+		})
+	}
+}
+
+// libTile is a part of My library: its picture over its name. A click
+// puts it in the hotbar, adding it to the scene first.
+func (e *Editor) libTile(p libPart) {
+	loaded := func() engine.ID {
+		if id := e.Scene.World.Named(p.Name); id != 0 && e.Scene.World.Palette[id].IsPart() {
+			return id
+		}
+		return 0
+	}
+	tip := p.Name + " — click: add to this scene and the hotbar · double-click: edit it for this scene only"
+	if loaded() != 0 {
+		tip = p.Name + " (in this scene) — click: to hotbar · double-click: edit it for this scene only"
+	}
+	var el ui.Element
+	ui.Column().Style(s.Width(66), s.Height(74), s.Radius(8), s.Align(s.Center), s.Padding(3), s.Gap(2),
+		s.Background(func() s.Color {
+			if id := loaded(); id != 0 && e.stamp.Get() == "" && e.hotbar.Get()[e.slot.Get()] == id {
+				return s.RGBA(91, 140, 255, 0.45)
+			}
+			return s.Hex("#262b37")
+		}), s.Hover(s.Background(s.Hex("#323849")))).
+		Label("Library: " + p.Name).Tooltip(tip).
+		OnClick(func() { e.useLibraryPart(p) }).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {
+				if id, ok := e.useLibraryPart(p); ok {
+					e.EditPart(id)
+				}
+			}
+		}).Children(func() {
+		el = ui.Box().Style(s.Width(48), s.Height(48)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			var bmp *ui.Bitmap
+			if id := loaded(); id != 0 {
+				bmp = e.partIcon(id, el)
+			} else {
+				bmp = e.libPartIcon(p, el)
+			}
+			if bmp != nil {
+				pt.Image(bmp, r, ui.Contain)
+			}
+		})
+		ui.Text(p.Name).Style(s.FontSize(10), s.TextColor(textMain), s.NoWrap(true))
+	})
 }

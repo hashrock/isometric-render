@@ -48,6 +48,10 @@ type Editor struct {
 	// ForceGPU draws with the shader even where MyGo renders on the CPU
 	// (tests run the shader interpreted).
 	ForceGPU bool
+	// LibraryDir is the folder of My library, one part per text file;
+	// "" for none (the web build).
+	LibraryDir string
+	library    []libPart
 
 	// components
 	built      *engine.World // the scene's blocks with the instances stamped
@@ -256,6 +260,8 @@ func New(s *engine.Scene, path string) *Editor {
 	e.angleTo, e.zoomTo, e.focusTo = s.Camera.Angle, s.Camera.Zoom, s.Camera.Focus
 	e.changed()
 	e.dirtyName.Set(false)
+	e.LibraryDir = defaultLibraryDir()
+	e.loadLibrary()
 	return e
 }
 
@@ -494,6 +500,17 @@ func (e *Editor) Redo() {
 }
 
 func (e *Editor) currentBlock() engine.ID { return e.hotbar.Peek()[e.slot.Peek()] }
+
+// choose puts block or part b in the hotbar slot, ready to place.
+func (e *Editor) choose(b engine.ID) {
+	hb := e.hotbar.Peek()
+	hb[e.slot.Peek()] = b
+	e.hotbar.Set(hb)
+	e.stamp.Set("")
+	if t := e.tool.Peek(); t != ToolPen && t != ToolRect {
+		e.tool.Set(ToolPen)
+	}
+}
 
 func (e *Editor) addLight(p engine.Vec3) {
 	e.checkpoint()

@@ -209,6 +209,10 @@ func (e *Editor) EditPart(id engine.ID) {
 	e.framePlay.Set(false)
 	e.stamp.Set("")
 	e.changed()
+	if !fresh && e.inLibrary(d.Name) {
+		e.toast(fmt.Sprintf("Editing “%s” for this scene only — Save to library to keep the change for every scene", d.Name))
+		return
+	}
 	e.toast(fmt.Sprintf("Editing part “%s” — click to add voxels, right click to carve, Done to finish", d.Name))
 }
 
@@ -326,13 +330,7 @@ func (e *Editor) LeaveStage(keep bool) {
 	sc := e.Scene
 	main := st.main
 	if keep && st.part != 0 {
-		e.keepFrame()
-		d := st.def
-		d.Sub, d.More = st.frames[0], st.frames[1:]
-		d.FPS = 0
-		if len(d.More) > 0 {
-			d.FPS = e.frameFPS.Peek()
-		}
+		d, _ := e.stageDef()
 		if err := e.writePart(main, st, d); err != nil {
 			e.toast("The part was not written: " + err.Error())
 			keep = false
