@@ -39,8 +39,11 @@ func (e *Editor) View() {
 			e.toolbar()
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				e.leftPanel()
-				e.viewEl = game.View(viewport{e}).Style(s.Grow(1), s.Height(s.Fill)).Label("Viewport").FocusRing(false).
-					OnFileDrop(func(files []string) { e.dropFiles(files) })
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+					ui.Show(func() bool { return e.stageName.Get() != "" }, func() { e.stageBar() })
+					e.viewEl = game.View(viewport{e}).Style(s.Width(s.Fill), s.Grow(1)).Label("Viewport").FocusRing(false).
+						OnFileDrop(func(files []string) { e.dropFiles(files) })
+				})
 				e.rightPanel()
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Height(26), s.PaddingX(12), s.Align(s.Center), s.Background(panelBg)).Children(func() {
@@ -110,15 +113,18 @@ func (e *Editor) toolbar() {
 	})
 }
 
-var toolIcons = []string{"pencil", "square-dashed", "eraser", "pipette", "lightbulb", "cat"}
+var toolIcons = []string{"pencil", "square-dashed", "eraser", "pipette", "lightbulb", "cat", "paintbrush"}
+
+// toolOrder is how the tools sit in the panel.
+var toolOrder = []Tool{ToolPen, ToolPaint, ToolRect, ToolErase, ToolPick, ToolLight, ToolSprite}
 
 func (e *Editor) leftPanel() {
 	ui.Column().Style(side).Children(func() {
 		section("blocks", "TOOLS", func() {
-			for row := 0; row < len(toolNames); row += 3 {
+			for row := 0; row < len(toolOrder); row += 4 {
 				ui.Row().Style(s.Gap(5), s.Width(s.Fill)).Children(func() {
-					for i := row; i < min(row+3, len(toolNames)); i++ {
-						t := Tool(i)
+					for _, t := range toolOrder[row:min(row+4, len(toolOrder))] {
+						i := int(t)
 						on := func() bool { return e.tool.Get() == t }
 						ui.Column().Style(s.Grow(1), s.Basis(0), s.Height(54), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.Radius(8),
 							s.Background(func() s.Color {
@@ -293,6 +299,45 @@ func (e *Editor) rightPanel() {
 	})
 }
 
+// stageBar shows the prefab on its stage: its name, its size, and the
+// ways back.
+func (e *Editor) stageBar() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(42), s.PaddingX(12), s.Gap(10), s.Align(s.Center),
+		s.Background(s.RGBA(70, 190, 120, 0.16)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.RGBA(120, 230, 160, 0.5))).Children(func() {
+		ui.Icon(icon("package-open")).Style(s.Width(16), s.Height(16), s.TextColor(s.RGB(120, 230, 160)))
+		ui.Text(func() string { return "Prefab “" + e.stageName.Get() + "”" }).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(textMain), s.NoWrap(true))
+		ui.Icon(icon("ruler")).Style(s.Width(14), s.Height(14), s.TextColor(textDim), s.MarginLeft(8))
+		for a, n := range []string{"W", "D", "H"} {
+			ui.Row().Style(s.Height(28), s.Radius(14), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3)).Children(func() {
+				step := func(ic string, d int) {
+					tip := map[int]string{-1: "Smaller", 1: "Larger"}[d] + " along " + n
+					ui.Row().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(tileHover))).
+						Label(tip).Tooltip(tip).OnClick(func() { e.resizeStage(a, d) }).Children(func() {
+						ui.Icon(icon(ic)).Style(s.Width(12), s.Height(12), s.TextColor(textMain))
+					})
+				}
+				step("minus", -1)
+				ui.Text(func() string {
+					if e.stageName.Get() == "" || e.stage == nil {
+						return n
+					}
+					return fmt.Sprintf("%s %d", n, e.stage.size.Get()[a])
+				}).Style(s.FontSize(12), s.TextColor(textMain), s.Width(40), s.TextAlign(s.Center))
+				step("plus", 1)
+			})
+		}
+		ui.Spacer()
+		ui.Button("").Label("Discard").Tooltip("Leave the prefab as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
+			ui.Icon(icon("x")).Style(s.Width(14), s.Height(14))
+			ui.Text("Discard").Style(s.NoWrap(true))
+		})
+		ui.PrimaryButton("").Label("Done").Tooltip("Write the prefab back: every copy follows").OnClick(func() { e.LeaveStage(true) }).Children(func() {
+			ui.Icon(icon("check")).Style(s.Width(14), s.Height(14))
+			ui.Text("Done").Style(s.NoWrap(true))
+		})
+	})
+}
+
 // ----- files -----
 
 func (e *Editor) dropFiles(files []string) {
@@ -345,6 +390,9 @@ func (e *Editor) open() {
 }
 
 func (e *Editor) saveOrAsk() {
+	if e.stage != nil {
+		e.LeaveStage(true) // save the scene, the prefab written back
+	}
 	if e.Path == "" {
 		e.saveAs()
 		return
@@ -355,6 +403,9 @@ func (e *Editor) saveOrAsk() {
 }
 
 func (e *Editor) saveAs() {
+	if e.stage != nil {
+		e.LeaveStage(true)
+	}
 	p, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save scene", DefaultPath: "scene.json",
 		Filters: []mygo.FileFilter{{Name: "Scenes", Extensions: []string{"json"}}}})
 	if err != nil || p == "" {
@@ -368,6 +419,8 @@ func (e *Editor) saveAs() {
 
 // LoadScene replaces the scene being edited.
 func (e *Editor) LoadScene(sc *engine.Scene, path string) {
+	e.stage = nil
+	e.stageName.Set("")
 	e.Scene, e.Path = sc, path
 	e.undo, e.redo = nil, nil
 	e.in = insideState{}
@@ -507,6 +560,11 @@ func (e *Editor) palette() {
 							OnClick(func() {
 								e.stamp.Set(name)
 								e.tool.Set(ToolPen)
+							}).
+							OnPointer(func(ev ui.PointerEvent) {
+								if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {
+									e.EditPrefab(name)
+								}
 							}).Children(func() {
 							el = ui.Box().Style(s.Width(100), s.Height(78)).Draw(func(p *ui.Painter, r ui.Rect) {
 								if bmp := e.prefabIcon(name, el); bmp != nil {
@@ -521,6 +579,14 @@ func (e *Editor) palette() {
 			if len(prefabs) == 0 {
 				ui.Text("No prefabs yet: with Pick (I), drag a box over blocks to make one.").Style(small)
 			}
+			ui.Show(func() bool { return e.stamp.Get() != "" && e.stageName.Get() == "" }, func() {
+				ui.Button("").Label("Edit prefab").Tooltip("Edit the chosen prefab alone, on its own floor").Style(s.Width(s.Fill)).
+					OnClick(func() { e.EditPrefab(e.stamp.Peek()) }).Children(func() {
+					ui.Icon(icon("package-open")).Style(s.Width(14), s.Height(14))
+					ui.Text(func() string { return "Edit “" + e.stamp.Get() + "” alone" }).Style(s.NoWrap(true))
+				})
+			})
+			ui.Text("Double-click a prefab to edit it alone.").Style(small)
 		}
 	})
 }

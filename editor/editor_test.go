@@ -597,3 +597,129 @@ func TestExportGIF(t *testing.T) {
 		t.Fatal("the GIF length choice did not show")
 	}
 }
+
+// TestPaintTool: Paint swaps the blocks of a surface for the slot's, and
+// adds none; a drag paints across it; right click takes a block.
+func TestPaintTool(t *testing.T) {
+	r := newRig(t, flat())
+	w := r.e.Scene.World
+	r.key(ui.KeyV)
+	if r.e.tool.Peek() != ToolPaint {
+		t.Fatal("V did not choose Paint")
+	}
+	r.key(ui.Key3) // stone
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if w.Get(8, 8, 0) != engine.BStone || w.Get(8, 8, 1) != 0 {
+		t.Fatalf("painted %d under, %d over; want stone under, nothing over", w.Get(8, 8, 0), w.Get(8, 8, 1))
+	}
+	r.drag(engine.V(3.5, 3.5, 1), engine.V(3.5, 7.5, 1), 0)
+	n := 0
+	for y := 3; y <= 7; y++ {
+		if w.Get(3, y, 0) == engine.BStone {
+			n++
+		}
+		if w.Get(3, y, 1) != 0 {
+			t.Fatal("a drag of Paint added blocks")
+		}
+	}
+	if n < 4 {
+		t.Fatalf("a drag painted %d of 5 cells", n)
+	}
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if w.Get(3, 5, 0) != engine.BGrass {
+		t.Fatal("undo did not take the paint back")
+	}
+	// right click takes what is there into the slot
+	r.key(ui.Key1)
+	r.click(engine.V(8.5, 8.5, 1), 1)
+	if r.e.currentBlock() != engine.BStone {
+		t.Fatalf("right click took %d", r.e.currentBlock())
+	}
+}
+
+// TestPrefabStage: a prefab edited alone on its stage changes every copy
+// when done, nothing when discarded, and undoes in one step.
+func TestPrefabStage(t *testing.T) {
+	s := flat()
+	s.AddLibraryPrefabs()
+	r := newRig(t, s)
+	main := r.e.Scene
+	r.e.stamp.Set("streetlamp")
+	r.click(engine.V(4.5, 4.5, 1), 0)
+	r.click(engine.V(10.5, 4.5, 1), 0)
+	before := append(engine.Cells(nil), main.Prefab("streetlamp").Vox...)
+	size := main.Prefab("streetlamp").Size
+
+	r.e.EditPrefab("streetlamp")
+	r.steps(2)
+	st := r.e.stage
+	if st == nil || r.e.Scene == main || r.e.stageName.Peek() != "streetlamp" {
+		t.Fatal("the stage did not open")
+	}
+	r.shot("prefab-stage")
+	// paint its post (its lowest cell) and widen it by one
+	sw := r.e.Scene.World
+	post := [3]int{-1, -1, -1}
+	for y := range size[1] {
+		for x := range size[0] {
+			if sw.Get(st.at[0]+x, st.at[1]+y, st.at[2]) != 0 && post[0] < 0 {
+				post = [3]int{st.at[0] + x, st.at[1] + y, st.at[2]}
+			}
+		}
+	}
+	if post[0] < 0 {
+		t.Fatal("the lamp is not on the stage")
+	}
+	if !r.e.replaceCell(post, engine.BCrystal) {
+		t.Fatal("could not paint the post")
+	}
+	r.e.resizeStage(0, 1)
+	r.e.LeaveStage(true)
+	r.steps(2)
+	p := main.Prefab("streetlamp")
+	if r.e.Scene != main || p.Size[0] != size[0]+1 {
+		t.Fatalf("back in the scene %v, size %v", r.e.Scene == main, p.Size)
+	}
+	if p.Get(post[0]-st.at[0], post[1]-st.at[1], 0) != engine.BCrystal {
+		t.Fatal("the painted cell was not written back")
+	}
+	// both copies follow
+	n := 0
+	for x := range 16 {
+		for y := range 16 {
+			if r.e.built.Get(x, y, 1) == engine.BCrystal {
+				n++
+			}
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d copies show the change, want 2", n)
+	}
+	// one undo takes it all back
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if q := r.e.Scene.Prefab("streetlamp"); q.Size != size || !slicesEqual(q.Vox, before) {
+		t.Fatal("undo did not restore the prefab")
+	}
+	// discarding leaves it alone
+	r.e.EditPrefab("streetlamp")
+	r.e.Scene.World.Fill(0, 0, 1, 2, 2, 1, engine.BBrick)
+	r.e.changed()
+	r.e.LeaveStage(false)
+	if q := r.e.Scene.Prefab("streetlamp"); !slicesEqual(q.Vox, before) {
+		t.Fatal("discard changed the prefab")
+	}
+}
+
+func slicesEqual(a, b engine.Cells) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

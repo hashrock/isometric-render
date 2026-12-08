@@ -32,10 +32,11 @@ const (
 	ToolPick               // take the block under the cursor
 	ToolLight              // place / remove point lights
 	ToolSprite             // place / remove sprites
+	ToolPaint              // replace the surface's blocks (left), take one (right)
 )
 
-var toolNames = []string{"Pen", "Rect", "Erase", "Pick", "Light", "Sprite"}
-var toolKeys = []string{"B", "F", "X", "I", "L", "P"}
+var toolNames = []string{"Pen", "Rect", "Erase", "Pick", "Light", "Sprite", "Paint"}
+var toolKeys = []string{"B", "F", "X", "I", "L", "P", "V"}
 
 // Editor is the whole editing state.
 type Editor struct {
@@ -93,6 +94,8 @@ type Editor struct {
 	outline    *ui.Signal[float64]
 	camAngle   *ui.Signal[float64] // the camera's angle, for the sun dial
 	layerGauge ui.Element
+	stage      *stageState        // the prefab on its stage, nil in the scene
+	stageName  *ui.Signal[string] // its name, "" in the scene
 
 	ctx    *ui.Context
 	viewEl ui.Element
@@ -227,6 +230,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.dirtyName = ui.NewSignal(false)
 	e.outline = ui.NewSignal(0.35)
 	e.camAngle = ui.NewSignal(s.Camera.Angle)
+	e.stageName = ui.NewSignal("")
 	e.gpuOn = ui.NewSignal(true)
 	e.insideName = ui.NewSignal("")
 	e.rot = ui.NewSignal(0)

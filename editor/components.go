@@ -125,6 +125,58 @@ func (e *Editor) setCell(c [3]int, b engine.ID) bool {
 	return true
 }
 
+// replaceCell changes a filled cell c (in editing units) to b: a block
+// for another, leaving empty cells empty. Cells of instances stay.
+func (e *Editor) replaceCell(c [3]int, b engine.ID) bool {
+	sc := e.Scene
+	if b == 0 {
+		return false
+	}
+	switch e.in.kind {
+	case insidePart:
+		cell := [3]int{floorDiv(c[0], engine.Sub), floorDiv(c[1], engine.Sub), floorDiv(c[2], engine.Sub)}
+		bt := sc.World.Block(e.in.part)
+		if cell != e.in.cell || bt == nil || !bt.IsPart() {
+			return false
+		}
+		if mb := sc.World.Block(b); mb != nil && mb.IsPart() || b > 255 {
+			e.toast("A part holds the first 255 materials only")
+			return false
+		}
+		i := engine.SubIndex(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub)
+		if bt.Part[i] == 0 || engine.ID(bt.Part[i]) == b {
+			return false
+		}
+		bt.Part[i] = uint8(b)
+		sc.World.UpdatePart(e.in.part)
+		e.iconsChanged()
+		return true
+	case insidePrefab:
+		px, py, pz, ok := sc.InstanceCell(e.in.inst, c[0], c[1], c[2])
+		if !ok {
+			return false
+		}
+		p := sc.Prefab(sc.Instances[e.in.inst].Prefab)
+		v := sc.UnturnPart(e.in.inst, b)
+		if old := p.Get(px, py, pz); old == 0 || old == v {
+			return false
+		}
+		p.Set(px, py, pz, v)
+		e.iconsChanged()
+		return true
+	}
+	w := sc.World
+	if !w.In(c[0], c[1], c[2]) || e.ownerAt(c) >= 0 {
+		return false
+	}
+	if old := w.Get(c[0], c[1], c[2]); old == 0 || old == b {
+		return false
+	}
+	w.Set(c[0], c[1], c[2], b)
+	e.built.Set(c[0], c[1], c[2], b)
+	return true
+}
+
 func (e *Editor) fillBox(a, b [3]int, blk engine.ID) {
 	changed := false
 	for z := min(a[2], b[2]); z <= max(a[2], b[2]); z++ {
@@ -156,12 +208,32 @@ func (e *Editor) placeInstance(c [3]int) {
 	if p == nil {
 		return
 	}
+	if e.stage != nil && e.containsPrefab(p, e.stage.name) {
+		e.toast("A prefab cannot hold itself")
+		return
+	}
 	r := e.rot.Peek()
 	fp := p.Footprint(r)
 	at := [3]int{c[0] - (fp[0]-1)/2, c[1] - (fp[1]-1)/2, c[2]}
 	e.checkpoint()
 	e.Scene.Instances = append(e.Scene.Instances, engine.Instance{Prefab: p.Name, At: at, Rot: r})
 	e.changed()
+}
+
+// containsPrefab reports whether p is name or holds it, at any depth.
+func (e *Editor) containsPrefab(p *engine.Prefab, name string) bool {
+	if p == nil {
+		return false
+	}
+	if p.Name == name {
+		return true
+	}
+	for _, c := range p.Children {
+		if e.containsPrefab(e.Scene.Prefab(c.Prefab), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // stampBox returns the cells the selected prefab would cover at cell c.

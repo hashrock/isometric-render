@@ -113,7 +113,7 @@ func (e *Editor) editUpdate(in *game.Input) {
 			e.slot.Set(i)
 		}
 	}
-	for i, k := range []ui.Key{ui.KeyB, ui.KeyF, ui.KeyX, ui.KeyI, ui.KeyL, ui.KeyP} {
+	for i, k := range []ui.Key{ui.KeyB, ui.KeyF, ui.KeyX, ui.KeyI, ui.KeyL, ui.KeyP, ui.KeyV} {
 		if in.Pressed(k) {
 			e.tool.Set(Tool(i))
 		}
@@ -334,6 +334,26 @@ func (e *Editor) begin(button int, space bool, px, py float32) {
 	case ToolRect:
 		e.lockPlane(remove)
 		d.end = d.start
+	case ToolPaint:
+		if remove {
+			e.pickAt(h)
+			d.active = false
+			return
+		}
+		e.checkpoint()
+		e.paintSurface(h)
+	}
+}
+
+// paintSurface replaces the block whose face is under the pointer.
+func (e *Editor) paintSurface(h hoverInfo) {
+	d := &e.drag
+	if !h.ok || !h.hasFace || h.target == d.last {
+		return
+	}
+	d.last = h.target
+	if e.replaceCell(h.target, e.placing()) {
+		e.changed()
 	}
 }
 
@@ -359,6 +379,9 @@ func (e *Editor) dragMove(sx, sy float64) {
 		return
 	}
 	switch e.tool.Peek() {
+	case ToolPaint:
+		// along the surface, wherever the pointer goes
+		e.paintSurface(e.hover)
 	case ToolPen, ToolErase:
 		e.paintAt(c)
 	case ToolRect, ToolPick:
@@ -691,6 +714,12 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 			p.StrokePath(&c, 1.5, s.RGB(255, 230, 120))
 		}
 	}
+	// the box of the prefab on its stage
+	if st := e.stage; st != nil {
+		sz := st.size.Peek()
+		lo := engine.V(float64(st.at[0]), float64(st.at[1]), float64(st.at[2]))
+		e.wireBoxV(p, &v, lo, lo.Add(engine.V(float64(sz[0]), float64(sz[1]), float64(sz[2]))), s.RGB(120, 230, 160), 2)
+	}
 	// what is being edited inside
 	switch e.in.kind {
 	case insidePart:
@@ -736,6 +765,11 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		}
 		if h.inWorld {
 			e.wireBox(p, &v, h.place, h.place, s.RGBA(255, 255, 255, 0.55), 1.2)
+		}
+	case ToolPaint:
+		if h.hasFace {
+			e.faceOutline(p, &v, h.face, s.RGBA(120, 200, 255, 0.25), s.RGB(120, 200, 255))
+			e.wireBox(p, &v, h.target, h.target, s.RGBA(120, 200, 255, 0.7), 1.4)
 		}
 	case ToolErase:
 		if h.hasFace || e.planeMode.Peek() {
