@@ -442,9 +442,13 @@ func (L *Lighter) Bake() *Lightmap {
 	return lm
 }
 
-// Rebake recomputes only the faces for which keep returns false,
-// reusing the rest from old (a lightmap of the same lattice).
+// Rebake recomputes only the faces for which dirty returns true (all
+// when dirty is nil, as Affected gives it), reusing the rest from old (a
+// lightmap of the same lattice).
 func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
+	if dirty == nil || L.Q.Bounces >= 2 {
+		return L.Bake()
+	}
 	lm := L.Bake0()
 	s := lm.N + 1
 	var todo []int

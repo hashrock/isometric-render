@@ -175,6 +175,7 @@ func (e *Editor) swapScene(sc *engine.Scene) {
 	e.angleTo, e.zoomTo, e.focusTo = sc.Camera.Angle, sc.Camera.Zoom, sc.Camera.Focus
 	e.mu.Lock()
 	e.baked = nil
+	e.lastBake = [2]*bakeResult{}
 	e.mu.Unlock()
 	e.frame = nil
 	e.frameRes.Store(nil)

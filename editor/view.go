@@ -462,6 +462,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.playing.Set(false)
 	e.mu.Lock()
 	e.baked = nil
+	e.lastBake = [2]*bakeResult{}
 	e.mu.Unlock()
 	e.frame = nil
 	e.frameRes.Store(nil)

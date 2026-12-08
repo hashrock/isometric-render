@@ -110,13 +110,14 @@ type Editor struct {
 
 	// bake state
 	mu        sync.Mutex
-	gen       int          // bumped on every change of what the bake sees
-	baked     *bakeResult  // latest finished bake
-	baking    atomic.Bool  //
-	hqPending time.Time    // when to start a high quality bake
-	bakeMs    atomic.Int64 //
-	renderMs  atomic.Int64 //
-	rendering atomic.Bool  //
+	gen       int            // bumped on every change of what the bake sees
+	baked     *bakeResult    // latest finished bake
+	lastBake  [2]*bakeResult // the latest of each quality (draft, high), for the next to light only what changed
+	baking    atomic.Bool    //
+	hqPending time.Time      // when to start a high quality bake
+	bakeMs    atomic.Int64   //
+	renderMs  atomic.Int64   //
+	rendering atomic.Bool    //
 	frameRes  atomic.Pointer[renderResult]
 	frame     *renderResult // the frame on screen
 	wantKey   renderKey
@@ -319,12 +320,27 @@ func (e *Editor) bake(gen int, w *engine.World, env engine.Env, lights []engine.
 	if high {
 		q = engine.QualityHigh
 	}
+	qi := 0
+	if high {
+		qi = 1
+	}
 	L := engine.NewLighter(w, env, lights, q)
-	lm := L.Bake()
-	e.bakeMs.Store(time.Since(t).Milliseconds())
 	e.mu.Lock()
+	prev := e.lastBake[qi]
+	e.mu.Unlock()
+	var lm *engine.Lightmap
+	if prev != nil {
+		// light again only what the changes since reach
+		lm = L.Rebake(prev.lm, L.Affected(prev.lighter))
+	} else {
+		lm = L.Bake()
+	}
+	e.bakeMs.Store(time.Since(t).Milliseconds())
+	res := &bakeResult{gen: gen, world: w, lm: lm, lighter: L, env: env, high: high}
+	e.mu.Lock()
+	e.lastBake[qi] = res
 	if e.baked == nil || gen > e.baked.gen || (gen == e.baked.gen && high) {
-		e.baked = &bakeResult{gen: gen, world: w, lm: lm, lighter: L, env: env, high: high}
+		e.baked = res
 	}
 	e.mu.Unlock()
 }
