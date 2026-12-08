@@ -99,6 +99,7 @@ type Editor struct {
 	layerGauge ui.Element
 	stage      *stageState        // the prefab on its stage, nil in the scene
 	stageName  *ui.Signal[string] // its name, "" in the scene
+	stagePart  *ui.Signal[bool]   // the stage holds a part, not a prefab
 	perf       perfMeter          // frame rate, with ISOFORGE_PERF set
 
 	ctx    *ui.Context
@@ -236,6 +237,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.outline = ui.NewSignal(0.35)
 	e.camAngle = ui.NewSignal(s.Camera.Angle)
 	e.stageName = ui.NewSignal("")
+	e.stagePart = ui.NewSignal(false)
 	e.gpuOn = ui.NewSignal(true)
 	e.insideName = ui.NewSignal("")
 	e.rot = ui.NewSignal(0)

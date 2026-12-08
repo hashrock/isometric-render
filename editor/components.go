@@ -302,8 +302,8 @@ func (e *Editor) Enter() {
 
 // Leave goes back to editing the scene.
 func (e *Editor) Leave() {
-	if e.in.kind == insideNone {
-		return
+	if e.in.kind == insideNone || e.stage != nil && e.stage.part != 0 {
+		return // a part on its stage is left with Done or Discard
 	}
 	e.zoomTo, e.focusTo = e.in.zoom, e.in.focus
 	e.in = insideState{}

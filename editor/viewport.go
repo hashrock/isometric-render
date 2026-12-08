@@ -720,7 +720,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		}
 	}
 	// the box of the prefab on its stage
-	if st := e.stage; st != nil {
+	if st := e.stage; st != nil && st.part == 0 {
 		sz := st.size.Peek()
 		lo := engine.V(float64(st.at[0]), float64(st.at[1]), float64(st.at[2]))
 		e.wireBoxV(p, &v, lo, lo.Add(engine.V(float64(sz[0]), float64(sz[1]), float64(sz[2]))), s.RGB(120, 230, 160), 2)

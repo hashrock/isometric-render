@@ -774,3 +774,80 @@ func TestLookPanel(t *testing.T) {
 		t.Fatal("the plain picture is black at the top")
 	}
 }
+
+// TestNewPart: the Parts tab's button makes a part of the slot's block
+// and opens it alone; carved there and Done, it is in the hotbar to place.
+// Discarded, the new part is gone.
+func TestNewPart(t *testing.T) {
+	r := newRig(t, flat())
+	w := r.e.Scene.World
+	stone := w.Named("stone")
+	hb := r.e.hotbar.Peek()
+	hb[r.e.slot.Peek()] = stone
+	r.e.hotbar.Set(hb)
+	r.e.palTab.Set(1)
+	r.steps(2)
+	r.shot("parts-empty")
+	n := len(w.Palette)
+	if err := r.tt.Click("New part"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(3)
+	st := r.e.stage
+	if st == nil || st.part == 0 || r.e.in.kind != insidePart {
+		t.Fatal("the new part did not open on its stage")
+	}
+	full := func() int {
+		c := 0
+		for _, v := range r.e.Scene.World.Palette[st.part].Part {
+			if v != 0 {
+				c++
+			}
+		}
+		return c
+	}
+	before := full()
+	// carve the top corner nearest the viewer
+	a := st.at
+	r.click(engine.V(float64(a[0])+0.9, float64(a[1])+0.9, float64(a[2])+1), 1)
+	r.steps(2)
+	r.shot("part-stage")
+	if full() != before-1 {
+		t.Fatalf("carving left %d of %d voxels", full(), before)
+	}
+	r.key(ui.KeyEscape) // stays: a part on its stage is left with Done
+	if r.e.stage == nil {
+		t.Fatal("Esc left the part's stage")
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	w = r.e.Scene.World
+	if r.e.stage != nil || len(w.Palette) != n+1 || !w.Palette[n].IsPart() {
+		t.Fatalf("Done did not bring the part back: %d entries, was %d", len(w.Palette), n)
+	}
+	if r.e.currentBlock() != engine.ID(n) {
+		t.Fatal("the new part is not in the hotbar slot")
+	}
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if w.Get(8, 8, 1) != engine.ID(n) {
+		t.Fatal("the new part was not placed")
+	}
+	r.steps(2)
+	r.shot("parts-mine")
+	if _, ok := r.tt.Find("stone-part"); !ok {
+		t.Fatal("the Parts tab does not list the new part")
+	}
+	// a second one, discarded
+	if err := r.tt.Click("New part"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	if err := r.tt.Click("Discard"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.e.Scene.World.Palette) != n+1 {
+		t.Fatal("a discarded new part stayed")
+	}
+}

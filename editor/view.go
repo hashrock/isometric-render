@@ -321,7 +321,31 @@ func (e *Editor) stageBar() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(42), s.PaddingX(12), s.Gap(10), s.Align(s.Center),
 		s.Background(s.RGBA(70, 190, 120, 0.16)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.RGBA(120, 230, 160, 0.5))).Children(func() {
 		ui.Icon(icon("package-open")).Style(s.Width(16), s.Height(16), s.TextColor(s.RGB(120, 230, 160)))
-		ui.Text(func() string { return "Prefab “" + e.stageName.Get() + "”" }).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(textMain), s.NoWrap(true))
+		ui.Text(func() string {
+			if e.stagePart.Get() {
+				return "Part “" + e.stageName.Get() + "”"
+			}
+			return "Prefab “" + e.stageName.Get() + "”"
+		}).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(textMain), s.NoWrap(true))
+		ui.Show(e.stagePart.Get, func() {
+			ui.Text("Click: add a voxel of the slot's block · Right click: carve · V: paint").Style(small, s.NoWrap(true), s.MarginLeft(8))
+		})
+		ui.Show(func() bool { return !e.stagePart.Get() }, func() { e.stageSize() })
+		ui.Spacer()
+		ui.Button("").Label("Discard").Tooltip("Leave it as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
+			ui.Icon(icon("x")).Style(s.Width(14), s.Height(14))
+			ui.Text("Discard").Style(s.NoWrap(true))
+		})
+		ui.PrimaryButton("").Label("Done").Tooltip("Write it back: every copy follows").OnClick(func() { e.LeaveStage(true) }).Children(func() {
+			ui.Icon(icon("check")).Style(s.Width(14), s.Height(14))
+			ui.Text("Done").Style(s.NoWrap(true))
+		})
+	})
+}
+
+// stageSize steps the prefab's size on its stage.
+func (e *Editor) stageSize() {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Icon(icon("ruler")).Style(s.Width(14), s.Height(14), s.TextColor(textDim), s.MarginLeft(8))
 		for a, n := range []string{"W", "D", "H"} {
 			ui.Row().Style(s.Height(28), s.Radius(14), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3)).Children(func() {
@@ -342,15 +366,6 @@ func (e *Editor) stageBar() {
 				step("plus", 1)
 			})
 		}
-		ui.Spacer()
-		ui.Button("").Label("Discard").Tooltip("Leave the prefab as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
-			ui.Icon(icon("x")).Style(s.Width(14), s.Height(14))
-			ui.Text("Discard").Style(s.NoWrap(true))
-		})
-		ui.PrimaryButton("").Label("Done").Tooltip("Write the prefab back: every copy follows").OnClick(func() { e.LeaveStage(true) }).Children(func() {
-			ui.Icon(icon("check")).Style(s.Width(14), s.Height(14))
-			ui.Text("Done").Style(s.NoWrap(true))
-		})
 	})
 }
 
@@ -437,6 +452,7 @@ func (e *Editor) saveAs() {
 func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.stage = nil
 	e.stageName.Set("")
+	e.stagePart.Set(false)
 	e.Scene, e.Path = sc, path
 	e.undo, e.redo = nil, nil
 	e.in = insideState{}
@@ -481,7 +497,7 @@ func (e *Editor) palette() {
 			}
 			return "Click one to put it in the hotbar slot"
 		}).Style(small, s.Grow(1))
-		ui.Show(func() bool { return e.insideName.Get() != "" }, func() {
+		ui.Show(func() bool { return e.insideName.Get() != "" && !e.stagePart.Get() }, func() {
 			ui.Button("Done").Style(s.Height(24)).OnClick(func() { e.Leave() })
 		})
 	})
@@ -556,11 +572,36 @@ func (e *Editor) palette() {
 				}
 				groups[tag] = append(groups[tag], engine.ID(i))
 			}
+			ui.Button("").Label("New part").Tooltip("Cut the block in the hotbar slot into 4×4×4 voxels and carve it, alone").
+				Style(s.Width(s.Fill)).OnClick(func() { e.NewPart() }).Children(func() {
+				ui.Icon(icon("plus")).Style(s.Width(14), s.Height(14))
+				ui.Text(func() string {
+					name := "a block"
+					if b := e.Scene.World.Block(e.hotbar.Get()[e.slot.Get()]); b != nil {
+						name, _ = engine.SplitTurn(b.Name)
+					}
+					return "New part from " + name
+				}).Style(s.NoWrap(true))
+			})
+			ui.Text("A part is one block cut into 4×4×4 voxels, for small furniture, trims and details.").Style(small)
 			for _, tag := range order {
-				ui.Text(strings.ToUpper(tag)).Style(small, s.MarginTop(4))
-				grid(groups[tag], true)
+				title := strings.ToUpper(tag)
+				if tag == "mine" {
+					title = "MY PARTS"
+				}
+				ui.Text(title).Style(small, s.MarginTop(6))
+				ids := groups[tag]
+				for row := 0; row < len(ids); row += 3 {
+					ui.Row().Style(s.Gap(6)).Children(func() {
+						for _, b := range ids[row:min(row+3, len(ids))] {
+							e.partTile(b, choose)
+						}
+					})
+				}
 			}
-			ui.Text("Enter on a placed block makes it a part to carve.").Style(small)
+			if len(order) > 0 {
+				ui.Text("Click one to put it in the hotbar slot; double-click to edit it alone.").Style(small)
+			}
 		case 2:
 			prefabs := e.Scene.Prefabs
 			for row := 0; row < len(prefabs); row += 2 {
@@ -607,6 +648,34 @@ func (e *Editor) palette() {
 			})
 			ui.Text("Double-click a prefab to edit it alone.").Style(small)
 		}
+	})
+}
+
+// partTile is a part in the palette: its picture over its name.
+func (e *Editor) partTile(b engine.ID, choose func(engine.ID)) {
+	pal := e.Scene.World.Palette
+	name, _ := engine.SplitTurn(pal[b].Name)
+	var el ui.Element
+	ui.Column().Style(s.Width(66), s.Height(74), s.Radius(8), s.Align(s.Center), s.Padding(3), s.Gap(2),
+		s.Background(func() s.Color {
+			if e.stamp.Get() == "" && e.hotbar.Get()[e.slot.Get()] == b {
+				return s.RGBA(91, 140, 255, 0.45)
+			}
+			return s.Hex("#262b37")
+		}), s.Hover(s.Background(s.Hex("#323849")))).
+		Label(name).Tooltip(name).
+		OnClick(func() { choose(b) }).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {
+				e.EditPart(b)
+			}
+		}).Children(func() {
+		el = ui.Box().Style(s.Width(48), s.Height(48)).Draw(func(p *ui.Painter, r ui.Rect) {
+			if bmp := e.partIcon(b, el); bmp != nil {
+				p.Image(bmp, r, ui.Contain)
+			}
+		})
+		ui.Text(name).Style(s.FontSize(10), s.TextColor(textMain), s.NoWrap(true))
 	})
 }
 
