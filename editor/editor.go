@@ -96,6 +96,7 @@ type Editor struct {
 	layerGauge ui.Element
 	stage      *stageState        // the prefab on its stage, nil in the scene
 	stageName  *ui.Signal[string] // its name, "" in the scene
+	perf       perfMeter          // frame rate, with ISOFORGE_PERF set
 
 	ctx    *ui.Context
 	viewEl ui.Element

@@ -559,6 +559,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 	e.viewPx = [2]int{pw, ph}
 	useGPU := e.gpuOn.Peek() && (p.Accelerated() || e.ForceGPU)
 	e.usingGPU = useGPU
+	e.perf.frame(fmt.Sprintf("gpu=%v %dx%d weather=%q", useGPU, pw, ph, e.Scene.Weather.Kind))
 	e.tick(pw, ph, !useGPU)
 	e.updateStatus()
 	p.Fill(r, s.Hex(e.Scene.Env.BgBottom), 0)
@@ -573,8 +574,10 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 		sp, _ := e.Scene.Sprites()
 		e.gpu.Upload(gpuKey{b, e.spriteGen}, b.world, b.lm, b.lighter, sp)
 		p.Clip(r, 0, func() {
-			e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
-				Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek(), Weather: e.Scene.Weather})
+			for range perfRepeat {
+				e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
+					Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek(), Weather: e.Scene.Weather})
+			}
 			e.drawOverlay(p, r)
 		})
 		e.drawHUD(p, r)

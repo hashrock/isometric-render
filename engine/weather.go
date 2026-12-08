@@ -23,20 +23,39 @@ func (wt Weather) Code() float64 {
 	return 0
 }
 
-// WeatherLayers is how many depth layers of drops a pixel shows: layers
-// lie a cell apart along the view, and a pixel draws those just in front
-// of what it sees, so drops fill the space under a roof too, and the ones
-// there can be taken out.
-const WeatherLayers = 24
+// Drops are placed in the world: each cell of a grid over the scene may
+// hold one, and the grid slides down as time goes, so the drops fall. A
+// pixel follows its line of sight through the grid's cells, from what it
+// sees up to the top of the air, and draws the drops the line passes
+// close to. So rain and snow turn with the camera, near ones pass in
+// front of far ones, and blocks hide the ones behind them.
+
+// WeatherSteps is the most cells a pixel looks through.
+const WeatherSteps = 40
+
+// Rain falls this fast (cells a second), slanting this much (cells
+// sideways a cell down), its streaks this long; snow falls this fast.
+const (
+	rainSpeed, rainSlantX, rainSlantY, rainLen = 9.0, 0.18, 0.06, 0.8
+	rainOdds, snowOdds                         = 1.28, 2.0 // drops a cell
+	snowSpeed                                  = 0.7
+)
+
+// weatherCell is how big the grid's cells are: a drop is wholly in its
+// cell, so a cell is all a pixel need look at for it.
+const weatherCell = 2
+
+// weatherWrap keeps the grid's slide small enough for the shader's
+// floats.
+const weatherWrap = 4096
 
 // WeatherSetup is what drawing weather in a view needs; the shader gets
 // the same numbers, so the CPU and the GPU draw the same drops.
 type WeatherSetup struct {
 	Code, Amount float64
-	Spacing      float64    // world depth between layers
-	Span         float64    // half the world's depth: near drops are drawn bigger
-	Anchor       [2]float64 // the focus in screen units, so drops stay put as the view pans
-	FocusDepth   float64    // the focus's depth along the view
+	Top          float64 // the top of the air: drops fall below it, a little over the highest thing
+	Span         float64 // half the world's depth: near drops are drawn brighter
+	FocusDepth   float64 // the focus's depth along the view
 
 	// what drops hit: a drop under something (a roof, a tree) is not
 	// there. Tops holds each column's height (x fastest), W×D of them.
@@ -109,16 +128,19 @@ func (wt Weather) Setup(v *View, w *World) WeatherSetup {
 	if ws.Amount <= 0 {
 		ws.Amount = 0.6
 	}
-	ws.Spacing = 1
 	ws.Span = math.Max(float64(w.W+w.D+w.H)/2, 1)
 	f := v.Cam.Focus
 	ws.FocusDepth = f.Dot(v.D)
 	ws.Focus, ws.ViewD = f, v.D
 	if ws.Code != 0 && w != nil {
 		ws.Tops, ws.W, ws.D = ColumnTops(w), w.W, w.D
+		// the air reaches a few cells over the highest thing
+		top := int32(0)
+		for _, h := range ws.Tops {
+			top = max(top, h)
+		}
+		ws.Top = float64(top) + 4
 	}
-	S := v.Cam.Zoom
-	ws.Anchor = [2]float64{(v.Ex[0]*f.X + v.Ey[0]*f.Y + v.Ez[0]*f.Z) / S, (v.Ex[1]*f.X + v.Ey[1]*f.Y + v.Ez[1]*f.Z) / S}
 	return ws
 }
 
@@ -215,21 +237,17 @@ func Splash(p Vec3, t, amt float64) float64 {
 	return ring * (1 - ph) * (1 - ph)
 }
 
-// Apply draws the weather over color c (linear, before exposure) at screen
-// units ox, oy from the center, over a surface at depth hit (relative to
-// the focus, larger nearer; -Inf for the sky), at time t. S is pixels per
-// screen unit. The air thickens with distance (grey-blue in rain, white in
-// snow), and nearer drops fall longer, wider and brighter than far ones.
-//
-// p is the point on the focus plane seen at this pixel, to place each
-// drop in the world: drops under a roof or a tree are not drawn.
-func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec3) Vec3 {
+// Apply draws the weather over color c (linear, before exposure) seen
+// along the line of sight through p (a point on it, as View.Ray gives),
+// over a surface at depth hit (relative to the focus, larger nearer; -Inf
+// for the sky), at time t. S is pixels per world unit. The air thickens
+// with distance (grey-blue in rain, white in snow), and drops in front of
+// the surface are drawn: streaks of rain, flakes of snow.
+func (ws *WeatherSetup) Apply(c Vec3, hit, S, t, exposure float64, p Vec3) Vec3 {
 	if ws.Code == 0 {
 		return c
 	}
 	amt := ws.Amount
-	ax, ay := ws.Anchor[0]+ox, ws.Anchor[1]+oy
-	hitW := hit + ws.FocusDepth
 	inv := 1 / math.Max(exposure, 1e-3)
 	span := ws.Span
 	far := 1.0
@@ -246,59 +264,143 @@ func (ws *WeatherSetup) Apply(c Vec3, ox, oy, hit, S, t, exposure float64, p Vec
 	} else {
 		c = c.Lerp(V(0.8, 0.83, 0.9).Mul(hz), 0.4*amt*far)
 	}
-	pd := p.Dot(ws.ViewD)
-	// the layers start just in front of what the pixel sees, or of the
-	// ground's level where it sees nothing
-	start := hitW
-	if math.IsInf(hit, -1) {
-		start = pd - p.Z/ws.ViewD.Z
+	D := ws.ViewD
+	pd := p.Dot(D)
+	// the line of sight, p + D·s, from what the pixel sees, or the
+	// ground's level where it sees nothing, up to the top of the air
+	s0 := -p.Z / D.Z
+	if !math.IsInf(hit, -1) {
+		s0 = hit + ws.FocusDepth - pd
 	}
-	k0 := math.Floor(start/ws.Spacing) + 1
-	for i := range WeatherLayers {
-		k := k0 + float64(i)
-		// the layer's point at this pixel, in the world
-		q := p.Add(ws.ViewD.Mul(k*ws.Spacing - pd))
-		if ws.covered(q) {
-			continue
+	s1 := (ws.Top - p.Z) / D.Z
+	if s1 <= s0 {
+		return c
+	}
+	// the grid is sheared along the rain's slant and slid down by time:
+	// in it a drop stands still
+	var sx, sy, slide, odds float64
+	if ws.Code == 1 {
+		sx, sy = rainSlantX, rainSlantY
+		slide = math.Mod(t*rainSpeed, weatherWrap)
+		odds = rainOdds * amt
+	} else {
+		slide = math.Mod(t*snowSpeed, weatherWrap)
+		odds = snowOdds * amt
+	}
+	const G = weatherCell
+	toGrid := func(q Vec3) Vec3 { return Vec3{(q.X + sx*q.Z) / G, (q.Y + sy*q.Z) / G, (q.Z + slide) / G} }
+	toWorld := func(g Vec3) Vec3 {
+		z := g.Z*G - slide
+		return Vec3{g.X*G - sx*z, g.Y*G - sy*z, z}
+	}
+	o := toGrid(p.Add(D.Mul(s0)))
+	d := [3]float64{(D.X + sx*D.Z) / G, (D.Y + sy*D.Z) / G, D.Z / G}
+	og := [3]float64{o.X, o.Y, o.Z}
+	var cell [3]float64
+	var next, step [3]float64
+	for i := range 3 {
+		cell[i] = math.Floor(og[i])
+		switch {
+		case d[i] > 0:
+			step[i], next[i] = (cell[i]+1-og[i])/d[i], 1/d[i]
+		case d[i] < 0:
+			step[i], next[i] = (cell[i]-og[i])/d[i], -1/d[i]
+		default:
+			step[i], next[i] = math.Inf(1), math.Inf(1)
 		}
-		near := min(max((k*ws.Spacing-ws.FocusDepth+span)/(2*span), 0), 1)
+	}
+	dir := [3]float64{math.Copysign(1, d[0]), math.Copysign(1, d[1]), math.Copysign(1, d[2])}
+	dv := Vec3{d[0], d[1], d[2]}
+	dd := dv.Dot(dv)
+	dxy2 := max(d[0]*d[0]+d[1]*d[1], 1e-12)
+	invDxy := 1 / math.Sqrt(dxy2)
+	wd := math.Max(0.015, 0.8/S)
+	rad := math.Max(0.06, 1.5/S)
+	// how much the drops cover, and where they are on the whole: they are
+	// lit, and taken away under a roof, once, after (lights are many;
+	// drops on one pixel few, and close)
+	cover, seenW := 0.0, 0.0
+	var seen Vec3
+	sw1, cw1 := math.Sincos(t * 1.3)
+	sw2, cw2 := math.Sincos(t * 1.1)
+	enter := 0.0
+	for range WeatherSteps {
+		if s0+enter >= s1 {
+			break
+		}
+		ax := 0
+		if step[1] < step[ax] {
+			ax = 1
+		}
+		if step[2] < step[ax] {
+			ax = 2
+		}
+		cx, cy, cz := cell[0], cell[1], cell[2]
+		h0, h1, h2 := whash(cx, cy, cz)
+		for j := 0.0; j < odds; j++ {
+			// a cell holds a drop for each whole of the odds, and maybe
+			// one more, each placed by numbers stirred from the last's
+			if j > 0 {
+				h0, h1, h2 = fract(h1*31.7+0.137), fract(h2*31.7+0.137), fract(h0*31.7+0.137)
+			}
+			on := min(odds-j, 1)
+			if h0 >= on {
+				continue
+			}
+			v := h0 / on
+			// the drop is near the line where the grid's line passes it:
+			// worked out in the grid, a little off the world's under
+			// the rain's slant
+			if ws.Code == 1 {
+				// a streak upright in the grid, its foot low enough that
+				// its top is in the cell
+				gx, gy, gz := cx+0.1+0.8*h1, cy+0.1+0.8*h2, cz+0.05+0.5*v
+				rx, ry := gx-o.X, gy-o.Y
+				at := (rx*d[0] + ry*d[1]) / dxy2 // where the line passes it
+				dist := math.Abs(rx*d[1]-ry*d[0]) * invDxy * G
+				u := (o.Z + d[2]*at - gz) / (rainLen / G)
+				if at < 0 || dist >= wd || u < 0 || u > 1 {
+					continue
+				}
+				q := toWorld(Vec3{gx, gy, gz + u*rainLen/G})
+				near := min(max((pd+s0+at-ws.FocusDepth+span)/(2*span), 0), 1)
+				al := (1 - smoothstep(wd*0.5, wd, dist)) * (0.35 + 0.45*near) * (1 - 0.75*u)
+				cover = 1 - (1-cover)*(1-al)
+				seen, seenW = seen.Add(q.Mul(al)), seenW+al
+				continue
+			}
+			// a flake drifts about its place as it falls: swings of its
+			// own size and moment
+			r := rad * (0.7 + 0.6*fract(v*7.31))
+			g := Vec3{cx + 0.15 + 0.7*h1 + 0.05*((2*fract(h1*17.3)-1)*sw1+(2*fract(h2*17.3)-1)*cw1),
+				cy + 0.15 + 0.7*h2 + 0.05*((2*fract(h1*23.9)-1)*sw2+(2*fract(h2*23.9)-1)*cw2), cz + 0.1 + 0.8*v}
+			rel := g.Sub(o)
+			at := rel.Dot(dv) / dd
+			off := rel.Sub(dv.Mul(at))
+			if at < 0 || off.Dot(off)*G*G >= r*r {
+				continue
+			}
+			dist := off.Len() * G
+			q := toWorld(g)
+			near := min(max((pd+s0+at-ws.FocusDepth+span)/(2*span), 0), 1)
+			al := (1 - smoothstep(r*0.4, r, dist)) * (0.55 + 0.4*near)
+			cover = 1 - (1-cover)*(1-al)
+			seen, seenW = seen.Add(q.Mul(al)), seenW+al
+		}
+		enter = step[ax]
+		cell[ax] += dir[ax]
+		step[ax] += next[ax]
+	}
+	if at := seen.Mul(1 / max(seenW, 1e-9)); cover > 0 && !ws.covered(at) {
+		lc, lit := ws.dropLight(at)
+		al := cover * (0.5 + 0.5*lit)
 		if ws.Code == 1 {
-			const cw, ch = 0.5, 2.4
-			L := 0.5 + 0.9*near
-			aa := ax - ay*0.12
-			bb := ay - t*9.8 + k*13.7
-			ci, cj := math.Floor(aa/cw), math.Floor(bb/ch)
-			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.03*amt {
-				continue
-			}
-			lx := aa - (ci+0.2+0.6*hy)*cw
-			ly := bb - (cj+0.05+0.3*hz)*ch
-			if ly <= 0 || ly >= L {
-				continue
-			}
-			wd := math.Max(0.02, (0.6+0.9*near)/S)
-			lc, lit := ws.dropLight(q)
-			a := (1 - smoothstep(wd*0.5, wd, math.Abs(lx))) * (0.2 + 0.5*near) * ly / L * (0.5 + 0.5*lit)
-			// a drop is clear: what lies behind shows through, brightened
-			// by the light it catches
-			c = c.Mul(1 - 0.25*a).Add(lc.Hadamard(V(0.8, 0.85, 0.95)).Mul(0.55 * a))
+			// a drop is clear: what lies behind shows through,
+			// brightened by the light it catches
+			c = c.Mul(1 - 0.25*al).Add(lc.Hadamard(V(0.8, 0.85, 0.95)).Mul(0.55 * al))
 		} else {
-			const cw = 0.6
-			aa := ax + (0.1+0.2*near)*math.Sin(t*1.2+k*1.7+ay*0.9)
-			bb := ay - t*(0.6+0.5*near) + k*13.7
-			ci, cj := math.Floor(aa/cw), math.Floor(bb/cw)
-			hx, hy, hz := whash(ci, cj, k)
-			if hx >= 0.02*amt {
-				continue
-			}
-			lx := aa - (ci+0.2+0.6*hy)*cw
-			ly := bb - (cj+0.2+0.6*hz)*cw
-			r := math.Max(0.03, (0.9+2*near)/S)
-			lc, lit := ws.dropLight(q)
-			a := (1 - smoothstep(r*0.4, r, math.Sqrt(lx*lx+ly*ly))) * (0.45 + 0.5*near) * (0.5 + 0.5*lit)
 			// a flake is lit like a little white ball, a bit see-through
-			c = c.Mul(1 - 0.7*a).Add(lc.Mul(0.8 * a))
+			c = c.Mul(1 - 0.7*al).Add(lc.Mul(0.8 * al))
 		}
 	}
 	return c

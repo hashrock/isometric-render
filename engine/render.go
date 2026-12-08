@@ -108,7 +108,7 @@ func Render(w *World, lm *Lightmap, env Env, cam Camera, o RenderOpts) *Frame {
 						hd = float64(depth[i])
 					}
 					pf, _ := view.Ray(float64(x)+0.5, float64(y)+0.5)
-					c = ws.Apply(c, (float64(x)+0.5-float64(iw)/2)/S, (float64(y)+0.5-float64(ih)/2)/S, hd, S, o.Time, env.Exposure, pf)
+					c = ws.Apply(c, hd, S, o.Time, env.Exposure, pf)
 				}
 				hdr[i] = c
 			}

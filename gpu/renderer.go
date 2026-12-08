@@ -277,8 +277,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"EntryW": float32(entryW), "PerRow": float32(perRow),
 	}
 	ws := f.Weather.Setup(&v, w)
-	u["Weather"] = []float32{float32(ws.Code), float32(ws.Amount), float32(ws.Spacing), float32(ws.Span)}
-	u["WAnchor"] = []float32{float32(ws.Anchor[0]), float32(ws.Anchor[1])}
+	u["Weather"] = []float32{float32(ws.Code), float32(ws.Amount), float32(ws.Top), float32(ws.Span)}
 	u["WScale"] = float32(S)
 	u["WFocus"] = float32(ws.FocusDepth)
 	u["HMapY"] = float32(r.hmapY)

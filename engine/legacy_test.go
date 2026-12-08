@@ -113,21 +113,30 @@ func TestUpgradeKeepsLook(t *testing.T) {
 // TestWeatherFalls: a drop seen at one place is lower on the screen a
 // moment later.
 func TestWeatherFalls(t *testing.T) {
+	sc := NewScene(16, 16, 8)
+	v := sc.Camera.Bind(400, 300)
 	for _, kind := range []string{"rain", "snow"} {
-		ws := WeatherSetup{Code: Weather{Kind: kind}.Code(), Amount: 1, Spacing: 1, Span: 10, Ambient: V(1, 1, 1), ViewD: V(0.5, 0.5, 0.7)}
-		// the screen column through some drop: brightness down the column at t
+		ws := Weather{Kind: kind, Amount: 1}.Setup(&v, sc.World)
+		ws.Tops = nil
+		ws.Ambient = V(1, 1, 1)
+		dt := 0.01
+		if kind == "snow" {
+			dt = 0.1
+		}
+		// brightness down some screen columns at time tm
 		col := func(tm float64) []float64 {
 			var out []float64
-			for y := 0.0; y < 40; y += 0.02 {
-				v := 0.0
-				for x := 3.3; x < 9; x += 0.37 {
-					v += ws.Apply(Vec3{}, x, y, math.Inf(-1), 40, tm, 1, Vec3{}).X
+			for y := 0.0; y < 300; y += 0.5 {
+				s := 0.0
+				for x := 150.0; x < 250; x += 1 {
+					p, _ := v.Ray(x, y)
+					s += ws.Apply(Vec3{}, math.Inf(-1), v.Cam.Zoom, tm, 1, p).X
 				}
-				out = append(out, v)
+				out = append(out, s)
 			}
 			return out
 		}
-		a, b := col(0), col(0.05)
+		a, b := col(0), col(dt)
 		// the shift that best matches b to a is downward (positive)
 		best, bi := math.Inf(1), 0
 		for s := -40; s <= 40; s++ {
@@ -167,9 +176,8 @@ func TestWeatherCover(t *testing.T) {
 			sx, sy, hd := v.Project(V(x, y, 1))
 			p, _ := v.Ray(sx, sy)
 			for _, tm := range []float64{0, 0.3, 0.6, 0.9} {
-				ox, oy := (sx-100)/v.Cam.Zoom, (sy-75)/v.Cam.Zoom
-				a := ws.Apply(V(0.3, 0.3, 0.3), ox, oy, hd, v.Cam.Zoom, tm, 1, p)
-				b := bare.Apply(V(0.3, 0.3, 0.3), ox, oy, hd, v.Cam.Zoom, tm, 1, p)
+				a := ws.Apply(V(0.3, 0.3, 0.3), hd, v.Cam.Zoom, tm, 1, p)
+				b := bare.Apply(V(0.3, 0.3, 0.3), hd, v.Cam.Zoom, tm, 1, p)
 				if a != b {
 					removed++
 				}
