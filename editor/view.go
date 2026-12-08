@@ -293,6 +293,9 @@ func (e *Editor) stageBar() {
 		s.Background(s.RGBA(70, 190, 120, 0.16)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.RGBA(120, 230, 160, 0.5))).Children(func() {
 		ui.Icon(icon("package-open")).Style(s.Width(16), s.Height(16), s.TextColor(s.RGB(120, 230, 160)))
 		ui.Text(func() string {
+			if e.stagePart.Get() && e.partRes.Get() > engine.Sub {
+				return "Big part “" + e.stageName.Get() + "”"
+			}
 			if e.stagePart.Get() {
 				return "Part “" + e.stageName.Get() + "”"
 			}
@@ -301,7 +304,7 @@ func (e *Editor) stageBar() {
 		ui.Show(e.stagePart.Get, func() { e.frameBar() })
 		ui.Show(func() bool { return !e.stagePart.Get() }, func() { e.stageSize() })
 		ui.Spacer()
-		ui.Show(e.stagePart.Get, func() {
+		ui.Show(func() bool { return e.stagePart.Get() && e.partRes.Get() == engine.Sub }, func() {
 			if e.LibraryDir != "" {
 				iconButton("library-big", "Save to library: keep this part for every scene", func() { e.SaveToLibrary() })
 			}
@@ -602,7 +605,13 @@ func (e *Editor) palette() {
 					return "New part from " + name
 				}).Style(s.MaxLines(2), s.Shrink(1), s.MinWidth(0))
 			})
-			ui.Text("A part is one block cut into 4×4×4 voxels, for small furniture, trims and details.").Style(small)
+			ui.Button("").Label("New big part").Tooltip(func() string {
+				return "Carve 2×2×2 cells as one block of 8×8×8 voxels, starting from the block in the hotbar slot — like the library's chair or campfire. It becomes a prefab."
+			}).Style(s.Width(s.Fill), s.Height(s.Auto), s.MinHeight(32), s.PaddingY(4)).OnClick(func() { e.NewBigPart() }).Children(func() {
+				ui.Icon(icon("box")).Style(s.Width(14), s.Height(14))
+				ui.Text("New big part (8³)").Style(s.MaxLines(2), s.Shrink(1), s.MinWidth(0))
+			})
+			ui.Text("A part is one block cut into 4×4×4 voxels, for small furniture, trims and details; a big part is 2×2×2 blocks at 8×8×8.").Style(small)
 			e.libraryGroup()
 			for _, tag := range order {
 				title := strings.ToUpper(tag)
@@ -643,7 +652,11 @@ func (e *Editor) palette() {
 							}).
 							OnPointer(func(ev ui.PointerEvent) {
 								if ev.Kind == ui.PointerPress && ev.Clicks == 2 && e.stageName.Peek() == "" {
-									e.EditPrefab(name)
+									if e.Scene.IsBigPart(name) {
+										e.EditBigPart(name)
+									} else {
+										e.EditPrefab(name)
+									}
 								}
 							}).Children(func() {
 							el = ui.Box().Style(s.Width(100), s.Height(78)).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -665,8 +678,15 @@ func (e *Editor) palette() {
 					ui.Icon(icon("package-open")).Style(s.Width(14), s.Height(14))
 					ui.Text(func() string { return "Edit “" + e.stamp.Get() + "” alone" }).Style(s.NoWrap(true))
 				})
+				ui.Show(func() bool { e.paletteVer.Get(); return e.Scene.IsBigPart(e.stamp.Get()) }, func() {
+					ui.Button("").Label("Carve big part").Tooltip("Carve the chosen big part voxel by voxel, 8×8×8 across its 2×2×2 cells").Style(s.Width(s.Fill)).
+						OnClick(func() { e.EditBigPart(e.stamp.Peek()) }).Children(func() {
+						ui.Icon(icon("box")).Style(s.Width(14), s.Height(14))
+						ui.Text(func() string { return "Carve “" + e.stamp.Get() + "” (8³)" }).Style(s.NoWrap(true))
+					})
+				})
 			})
-			ui.Text("Double-click a prefab to edit it alone.").Style(small)
+			ui.Text("Double-click a prefab to edit it alone; a big part (2×2×2 pieces, like the chair) opens to carve at 8×8×8.").Style(small)
 		}
 	})
 }

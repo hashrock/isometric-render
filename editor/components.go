@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"image"
 	"math"
+	"slices"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -24,7 +25,8 @@ const (
 
 type insideState struct {
 	kind int
-	cell [3]int // the part's cell
+	cell [3]int // the part's cell; on a big part's stage, its first of n×n×n
+	n    int    // cells across the part being edited (0 or 1: one)
 	part engine.ID
 	inst int // the prefab's instance
 	name string
@@ -67,12 +69,7 @@ func (e *Editor) setCell(c [3]int, b engine.ID) bool {
 	sc := e.Scene
 	switch e.in.kind {
 	case insidePart:
-		cell := [3]int{floorDiv(c[0], engine.Sub), floorDiv(c[1], engine.Sub), floorDiv(c[2], engine.Sub)}
-		if cell != e.in.cell {
-			return false
-		}
-		bt := sc.World.Block(e.in.part)
-		if bt == nil || !bt.IsPart() {
+		if _, _, ok := e.partCell(c); !ok {
 			return false
 		}
 		if mb := sc.World.Block(b); mb != nil && mb.IsPart() {
@@ -83,22 +80,7 @@ func (e *Editor) setCell(c [3]int, b engine.ID) bool {
 			e.toast("A part holds the first 255 materials only")
 			return false
 		}
-		changed := false
-		for _, t := range e.partTargets(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub) {
-			i := engine.SubIndex(t[0], t[1], t[2])
-			if engine.ID(bt.Part[i]) == b || b != 0 && bt.Part[i] != 0 {
-				continue // place only into empty sub-voxels
-			}
-			bt.Part[i] = uint8(b)
-			changed = true
-		}
-		if !changed {
-			return false
-		}
-		sc.World.UpdatePart(e.in.part)
-		e.partMats.Set(e.partMats.Peek() + 1)
-		e.iconsChanged()
-		return true
+		return e.setFine(c, func(old uint8) bool { return engine.ID(old) != b && (b == 0 || old == 0) }, uint8(b))
 	case insidePrefab:
 		px, py, pz, ok := sc.InstanceCell(e.in.inst, c[0], c[1], c[2])
 		if !ok {
@@ -142,31 +124,14 @@ func (e *Editor) replaceCell(c [3]int, b engine.ID) bool {
 	}
 	switch e.in.kind {
 	case insidePart:
-		cell := [3]int{floorDiv(c[0], engine.Sub), floorDiv(c[1], engine.Sub), floorDiv(c[2], engine.Sub)}
-		bt := sc.World.Block(e.in.part)
-		if cell != e.in.cell || bt == nil || !bt.IsPart() {
+		if _, _, ok := e.partCell(c); !ok {
 			return false
 		}
 		if mb := sc.World.Block(b); mb != nil && mb.IsPart() || b > 255 {
 			e.toast("A part holds the first 255 materials only")
 			return false
 		}
-		changed := false
-		for _, t := range e.partTargets(c[0]-cell[0]*engine.Sub, c[1]-cell[1]*engine.Sub, c[2]-cell[2]*engine.Sub) {
-			i := engine.SubIndex(t[0], t[1], t[2])
-			if bt.Part[i] == 0 || engine.ID(bt.Part[i]) == b {
-				continue
-			}
-			bt.Part[i] = uint8(b)
-			changed = true
-		}
-		if !changed {
-			return false
-		}
-		sc.World.UpdatePart(e.in.part)
-		e.partMats.Set(e.partMats.Peek() + 1)
-		e.iconsChanged()
-		return true
+		return e.setFine(c, func(old uint8) bool { return old != 0 && engine.ID(old) != b }, uint8(b))
 	case insidePrefab:
 		px, py, pz, ok := sc.InstanceCell(e.in.inst, c[0], c[1], c[2])
 		if !ok {
@@ -190,6 +155,64 @@ func (e *Editor) replaceCell(c [3]int, b engine.ID) bool {
 	}
 	w.Set(c[0], c[1], c[2], b)
 	e.built.Set(c[0], c[1], c[2], b)
+	return true
+}
+
+// partCell returns the part entry in the cell of fine coordinates c (in
+// sub-voxels) of the part being edited, and c within that cell; ok is
+// false outside the n×n×n cells being edited.
+func (e *Editor) partCell(c [3]int) (id engine.ID, sub [3]int, ok bool) {
+	cell := [3]int{floorDiv(c[0], engine.Sub), floorDiv(c[1], engine.Sub), floorDiv(c[2], engine.Sub)}
+	n := max(e.in.n, 1)
+	for a := range 3 {
+		if d := cell[a] - e.in.cell[a]; d < 0 || d >= n {
+			return 0, sub, false
+		}
+		sub[a] = c[a] - cell[a]*engine.Sub
+	}
+	id = e.in.part
+	if n > 1 {
+		id = e.Scene.World.Get(cell[0], cell[1], cell[2])
+	}
+	if bt := e.Scene.World.Block(id); bt == nil || !bt.IsPart() {
+		return 0, sub, false
+	}
+	return id, sub, true
+}
+
+// setFine sets sub-voxel c (fine coordinates) of the part being edited,
+// and its mirror images, to m where want says of the old material; the
+// targets may lie in any of the cells being edited.
+func (e *Editor) setFine(c [3]int, want func(old uint8) bool, m uint8) bool {
+	w := e.Scene.World
+	if _, _, ok := e.partCell(c); !ok {
+		return false
+	}
+	o := [3]int{e.in.cell[0] * engine.Sub, e.in.cell[1] * engine.Sub, e.in.cell[2] * engine.Sub}
+	var touched []engine.ID
+	for _, t := range e.partTargets(c[0]-o[0], c[1]-o[1], c[2]-o[2]) {
+		id, sub, ok := e.partCell([3]int{o[0] + t[0], o[1] + t[1], o[2] + t[2]})
+		if !ok {
+			continue
+		}
+		bt := &w.Palette[id]
+		i := engine.SubIndex(sub[0], sub[1], sub[2])
+		if !want(bt.Part[i]) {
+			continue
+		}
+		bt.Part[i] = m
+		if !slices.Contains(touched, id) {
+			touched = append(touched, id)
+		}
+	}
+	if len(touched) == 0 {
+		return false
+	}
+	for _, id := range touched {
+		w.UpdatePart(id)
+	}
+	e.partMats.Set(e.partMats.Peek() + 1)
+	e.iconsChanged()
 	return true
 }
 

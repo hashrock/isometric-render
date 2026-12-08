@@ -744,8 +744,9 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 	switch e.in.kind {
 	case insidePart:
 		c := e.in.cell
+		n := float64(max(e.in.n, 1))
 		lo := engine.V(float64(c[0]), float64(c[1]), float64(c[2]))
-		e.wireBoxV(p, &v, lo, lo.Add(engine.V(1, 1, 1)), s.RGB(255, 200, 90), 2)
+		e.wireBoxV(p, &v, lo, lo.Add(engine.V(n, n, n)), s.RGB(255, 200, 90), 2)
 		e.drawPartAids(p, &v)
 	case insidePrefab:
 		in := e.Scene.Instances[e.in.inst]

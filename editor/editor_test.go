@@ -1280,3 +1280,279 @@ func TestEditsStayHigh(t *testing.T) {
 		t.Fatal("a change of the sun was lit at high quality at once")
 	}
 }
+
+// bigFine returns the world point at the middle of the top face of voxel
+// x, y, z (0–7) of the big part on its stage.
+func bigTop(r *rig, x, y, z int) engine.Vec3 {
+	a := r.e.stage.at
+	const u = 1.0 / engine.Sub
+	return engine.V(float64(a[0])+(float64(x)+0.5)*u, float64(a[1])+(float64(y)+0.5)*u, float64(a[2])+float64(z+1)*u)
+}
+
+// stoneBig opens a new big part of stone on its stage.
+func stoneBig(r *rig) {
+	stone := r.e.Scene.World.Named("stone")
+	hb := r.e.hotbar.Peek()
+	hb[r.e.slot.Peek()] = stone
+	r.e.hotbar.Set(hb)
+	r.e.palTab.Set(1)
+	r.steps(2)
+	r.shot("parts-new-big")
+	if err := r.tt.Click("New big part"); err != nil {
+		r.t.Fatal(err)
+	}
+	r.steps(2)
+}
+
+// TestBigPart: a new big part is carved across its cells, given a frame,
+// and written back as a prefab of 2×2×2 animated pieces, ready to place;
+// one undo takes it back.
+func TestBigPart(t *testing.T) {
+	r := newRig(t, flat())
+	main := r.e.Scene
+	n := len(main.World.Palette)
+	stoneBig(r)
+	st := r.e.stage
+	if st == nil || st.n != 2 || len(st.parts) != 8 || r.e.in.kind != insidePart || r.e.in.n != 2 {
+		t.Fatal("the big part did not open on its stage")
+	}
+	const full = engine.BigSub * engine.BigSub * engine.BigSub
+	if c := partCount(r.e.shownFull(), 0); c != full {
+		t.Fatalf("a new stone big part has %d of %d voxels", c, full)
+	}
+	// carve the top corners of two cells
+	r.click(bigTop(r, 0, 0, 7), 1)
+	r.click(bigTop(r, 7, 7, 7), 1)
+	f := r.e.shownFull()
+	if partCount(f, 0) != full-2 || f[engine.BigIndex(0, 0, 7)] != 0 || f[engine.BigIndex(7, 7, 7)] != 0 {
+		t.Fatalf("carving left %d voxels", partCount(f, 0))
+	}
+	// in the cells' own entries: octants 4 and 7
+	pal := r.e.Scene.World.Palette
+	if pal[st.parts[4]].Part[engine.SubIndex(0, 0, 3)] != 0 || pal[st.parts[7]].Part[engine.SubIndex(3, 3, 3)] != 0 {
+		t.Fatal("the carved voxels are not in their cells")
+	}
+	r.shot("big-part-stage")
+	if err := r.tt.Click("Add a frame: a copy of this one, after it"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	r.click(bigTop(r, 7, 0, 7), 1)
+	if r.e.frameCount.Peek() != 2 || partCount(r.e.shownFull(), 0) != full-3 {
+		t.Fatalf("frame 2: %d frames, %d voxels", r.e.frameCount.Peek(), partCount(r.e.shownFull(), 0))
+	}
+	r.e.stepFrame(-1)
+	if partCount(r.e.shownFull(), 0) != full-2 {
+		t.Fatal("frame 1 changed")
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	if r.e.stage != nil || r.e.Scene != main {
+		t.Fatal("Done did not go back to the scene")
+	}
+	name := r.e.stamp.Peek()
+	if name != "stone-big" || !main.IsBigPart(name) || r.e.palTab.Peek() != 2 {
+		t.Fatalf("stamp %q, big %v", name, main.IsBigPart(name))
+	}
+	d, _ := main.BigPartOf(name)
+	if len(d.Frames) != 2 || d.FPS <= 0 || !d.Turn || partCount(d.Frames[1], 0) != full-3 || d.Frames[1][engine.BigIndex(7, 0, 7)] != 0 {
+		t.Fatalf("written: %d frames at %g fps", len(d.Frames), d.FPS)
+	}
+	if len(main.World.Palette) != n+2*4*8 {
+		t.Fatalf("%d entries added, want 64", len(main.World.Palette)-n)
+	}
+	r.shot("big-part-prefabs")
+	if _, ok := r.tt.Find(name); !ok {
+		t.Fatal("the Prefabs tab does not list the big part")
+	}
+	// Pen places it, animated
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if len(main.Instances) != 1 || main.Instances[0].Prefab != name || !r.e.built.Animated() {
+		t.Fatal("the big part was not placed, animated")
+	}
+	r.shot("big-part-placed")
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if r.e.Scene.Prefab(name) != nil || len(r.e.Scene.World.Palette) != n {
+		t.Fatal("two undos did not take the placement and the big part back")
+	}
+	// a new one, discarded
+	stoneBig(r)
+	r.e.LeaveStage(false)
+	if r.e.Scene.Prefab("stone-big") != nil || len(r.e.Scene.World.Palette) != n {
+		t.Fatal("a discarded big part stayed")
+	}
+}
+
+// TestBigPartChair: the library's chair opens from the Prefabs tab in the
+// big part's editor; a voxel changed there changes every placed copy.
+func TestBigPartChair(t *testing.T) {
+	s := flat()
+	s.Instances = append(s.Instances, engine.Instance{Prefab: "chair", At: [3]int{3, 3, 1}}, engine.Instance{Prefab: "chair", At: [3]int{10, 3, 1}, Rot: 1})
+	r := newRig(t, s)
+	main := r.e.Scene
+	if !main.IsBigPart("chair") {
+		t.Fatal("the chair is not a big part")
+	}
+	r.e.palTab.Set(2)
+	r.steps(2)
+	if rect, ok := r.tt.Find("chair"); ok {
+		r.tt.PressButton(rect.Center(), 0, 2)
+		r.tt.ReleaseButton(rect.Center(), 0)
+		r.steps(2)
+	}
+	if r.e.stage == nil {
+		r.e.EditBigPart("chair") // off the list's screen
+		r.steps(2)
+	}
+	st := r.e.stage
+	if st == nil || st.n != 2 || r.e.stageName.Peek() != "chair" {
+		t.Fatal("the chair did not open in the big part's editor")
+	}
+	r.shot("big-part-chair")
+	before, _ := main.BigPartOf("chair")
+	// the highest voxel nearest the viewer
+	f := r.e.shownFull()
+	best := -1
+	for i, m := range f {
+		x, y, z := fineCoords(i, engine.BigSub)
+		if m != 0 && (best < 0 || z*100+x+y > func() int { bx, by, bz := fineCoords(best, engine.BigSub); return bz*100 + bx + by }()) {
+			best = i
+		}
+	}
+	x, y, z := fineCoords(best, engine.BigSub)
+	r.click(bigTop(r, x, y, z), 1)
+	if r.e.shownFull()[best] != 0 {
+		t.Fatalf("the click did not carve voxel %d,%d,%d", x, y, z)
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(2)
+	after, _ := main.BigPartOf("chair")
+	if after.Frames[0][best] != 0 || partCount(after.Frames[0], 0) != partCount(before.Frames[0], 0)-1 {
+		t.Fatal("the chair was not written back")
+	}
+	// both copies, the turned one too, show the change
+	o := x/engine.Sub + 2*(y/engine.Sub) + 4*(z/engine.Sub)
+	piece := main.World.Named(fmt.Sprintf("chair.%d", o))
+	if main.World.Palette[piece].Part[engine.SubIndex(x%engine.Sub, y%engine.Sub, z%engine.Sub)] != 0 {
+		t.Fatal("the piece did not change")
+	}
+	r.e.rebuild()
+	found := 0
+	for _, c := range r.e.built.Vox {
+		if c == piece || c == main.World.Turned(piece, 1) {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("%d placed copies show the changed piece", found)
+	}
+	r.shot("big-part-chair-done")
+	// one undo brings it back
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if d, _ := r.e.Scene.BigPartOf("chair"); string(d.Frames[0]) != string(before.Frames[0]) {
+		t.Fatal("undo did not bring the chair back")
+	}
+	// the cell-level stage is still there
+	r.e.EditPrefab("chair")
+	if r.e.stage == nil || r.e.stage.part != 0 {
+		t.Fatal("the chair's cell-level stage did not open")
+	}
+	r.e.LeaveStage(false)
+}
+
+// TestBigPartAids: on a big part's stage the mirrors reach across the
+// middle into the other cells, and the layer cut runs through the upper
+// cells, keeping what it hides.
+func TestBigPartAids(t *testing.T) {
+	r := newRig(t, flat())
+	stoneBig(r)
+	st := r.e.stage
+	const R = engine.BigSub
+	const full = R * R * R
+	pal := func() []engine.BlockType { return r.e.Scene.World.Palette }
+	r.e.clearFrame()
+	r.steps(1)
+	if err := r.tt.Click("Mirror X"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tt.Click("Mirror Y"); err != nil {
+		t.Fatal(err)
+	}
+	// a click on the floor under voxel 1, 2 places four, one in each
+	// lower cell
+	a := st.at
+	r.click(engine.V(float64(a[0])+1.5/engine.Sub, float64(a[1])+2.5/engine.Sub, float64(a[2])), 0)
+	f := r.e.shownFull()
+	if partCount(f, 0) != 4 {
+		t.Fatalf("a mirrored click placed %d voxels", partCount(f, 0))
+	}
+	for _, c := range [][3]int{{1, 2, 0}, {6, 2, 0}, {1, 5, 0}, {6, 5, 0}} {
+		if f[engine.BigIndex(c[0], c[1], c[2])] == 0 {
+			t.Fatalf("no voxel at %v", c)
+		}
+	}
+	for o := range 4 {
+		if partCount(pal()[st.parts[o]].Part, 0) != 1 {
+			t.Fatalf("cell %d holds %d voxels", o, partCount(pal()[st.parts[o]].Part, 0))
+		}
+	}
+	r.shot("big-part-mirror")
+	r.e.mirrorX.Set(false)
+	r.e.mirrorY.Set(false)
+	// one undo takes the click back
+	r.tt.Key(ui.Cmd, ui.KeyZ)
+	r.steps(1)
+	if partCount(r.e.shownFull(), 0) != 0 {
+		t.Fatal("undo left the mirrored voxels")
+	}
+
+	// the cut: full, then layers 1–5 shown
+	r.e.setVisible(r.e.Scene.World.Named("stone"))
+	if err := r.tt.Click("Viewport"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	for range 3 {
+		r.key(ui.KeyBracketLeft)
+	}
+	if r.e.partCut.Peek() != 5 {
+		t.Fatalf("[ [ [ left %d layers", r.e.partCut.Peek())
+	}
+	for o := 4; o < 8; o++ {
+		p := pal()[st.parts[o]].Part
+		for i, m := range p {
+			if _, _, z := engine.SubCoords(i); (z == 0) != (m != 0) {
+				t.Fatalf("upper cell %d: layer %d shows %v", o, z, m != 0)
+			}
+		}
+	}
+	r.shot("big-part-cut")
+	r.click(bigTop(r, 7, 7, 4), 1)
+	if c := partCount(r.e.shownFull(), 0); c != full-1 || r.e.shownFull()[engine.BigIndex(7, 7, 4)] != 0 {
+		t.Fatalf("carving under the cut left %d of %d", c, full)
+	}
+	r.e.turnFrame()
+	if c := partCount(r.e.shownFull(), 0); c != full-1 {
+		t.Fatalf("turning under the cut left %d", c)
+	}
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	d, _ := r.e.Scene.BigPartOf("stone-big")
+	if c := partCount(d.Frames[0], 0); c != full-1 {
+		t.Fatalf("Done under the cut wrote %d voxels", c)
+	}
+	// turned a quarter: 7,7 goes to 0,7
+	if d.Frames[0][engine.BigIndex(0, 7, 4)] != 0 {
+		t.Fatal("the turn was not written")
+	}
+}

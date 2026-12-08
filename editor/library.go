@@ -107,7 +107,7 @@ func partDefText(pal []engine.BlockType, d engine.PartDef) (string, error) {
 // the turn.
 func (e *Editor) stageDef() (engine.PartDef, bool) {
 	st := e.stage
-	if st == nil || st.part == 0 {
+	if st == nil || st.part == 0 || st.n > 1 {
 		return engine.PartDef{}, false
 	}
 	e.keepFrame()

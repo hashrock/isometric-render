@@ -29,19 +29,51 @@ type partSnap struct {
 // onPartStage reports whether a part is on the stage.
 func (e *Editor) onPartStage() bool { return e.stage != nil && e.stage.part != 0 }
 
+// A big part (2×2×2 cells) is edited the same way, as one canvas of
+// 8×8×8 voxels: its frames, the cut and the mirrors span the cells, and
+// the stage shows each cell's share in an entry of its own (st.parts, in
+// the order x + 2y + 4z). A frame is res³ voxels, x fastest, then y, then
+// z, res being Sub for a part and 2·Sub for a big part.
+
+// cells is how many cells across the part on the stage is.
+func (st *stageState) cells() int { return max(st.n, 1) }
+
+// res is how many voxels across the part on the stage is.
+func (st *stageState) res() int { return st.cells() * engine.Sub }
+
 // cutOf is how many layers of the part show.
 func (st *stageState) cutOf() int {
-	if st.cut <= 0 || st.cut > engine.Sub {
-		return engine.Sub
+	if st.cut <= 0 || st.cut > st.res() {
+		return st.res()
 	}
 	return st.cut
+}
+
+// fineCoords and fineIndex convert between a voxel of a frame r voxels
+// across and its index.
+func fineCoords(i, r int) (x, y, z int) { return i % r, i / r % r, i / (r * r) }
+func fineIndex(x, y, z, r int) int      { return x + y*r + z*r*r }
+
+// gather is the frame shown as the stage's entries hold it.
+func (e *Editor) gather() []uint8 {
+	st := e.stage
+	n := st.cells()
+	r := n * engine.Sub
+	out := make([]uint8, r*r*r)
+	for o, id := range st.parts {
+		ox, oy, oz := fineCoords(o, n)
+		for i, m := range e.Scene.World.Palette[id].Part {
+			x, y, z := engine.SubCoords(i)
+			out[fineIndex(ox*engine.Sub+x, oy*engine.Sub+y, oz*engine.Sub+z, r)] = m
+		}
+	}
+	return out
 }
 
 // shownFull is the frame shown as it stands, hidden layers too.
 func (e *Editor) shownFull() []uint8 {
 	st := e.stage
-	out := append([]uint8(nil), e.Scene.World.Palette[st.part].Part...)
-	return withAbove(out, st.above, st.cutOf())
+	return withAbove(e.gather(), st.above, st.cutOf())
 }
 
 // withAbove puts the layers from cut up of above over sub.
@@ -49,41 +81,57 @@ func withAbove(sub, above []uint8, cut int) []uint8 {
 	if above == nil {
 		return sub
 	}
+	r := cubeSide(len(above))
 	for i, m := range above {
-		if _, _, z := engine.SubCoords(i); z >= cut {
+		if _, _, z := fineCoords(i, r); z >= cut {
 			sub[i] = m
 		}
 	}
 	return sub
 }
 
+// cubeSide is the side of a cube of n voxels.
+func cubeSide(n int) int {
+	r := 1
+	for r*r*r < n {
+		r++
+	}
+	return r
+}
+
 // showSub shows frame sub on the stage, its layers above the cut hidden.
 func (e *Editor) showSub(sub []uint8) {
 	st := e.stage
 	w := e.Scene.World
-	bt := &w.Palette[st.part]
-	if st.above == nil {
+	if len(st.above) != len(sub) {
 		st.above = make([]uint8, len(sub))
 	}
+	n := st.cells()
+	r := n * engine.Sub
 	cut := st.cutOf()
 	for i, m := range sub {
-		if _, _, z := engine.SubCoords(i); z < cut {
-			bt.Part[i], st.above[i] = m, 0
+		x, y, z := fineCoords(i, r)
+		bt := &w.Palette[st.parts[fineIndex(x/engine.Sub, y/engine.Sub, z/engine.Sub, n)]]
+		j := engine.SubIndex(x%engine.Sub, y%engine.Sub, z%engine.Sub)
+		if z < cut {
+			bt.Part[j], st.above[i] = m, 0
 		} else {
-			bt.Part[i], st.above[i] = 0, m
+			bt.Part[j], st.above[i] = 0, m
 		}
 	}
-	w.UpdatePart(st.part)
+	for _, id := range st.parts {
+		w.UpdatePart(id)
+	}
 	e.iconsChanged()
 	e.partMats.Set(e.partMats.Peek() + 1)
 }
 
-// setCut shows the part's layers below cut only (1 to Sub).
+// setCut shows the part's layers below cut only (1 to res).
 func (e *Editor) setCut(cut int) {
 	if !e.onPartStage() {
 		return
 	}
-	cut = min(max(cut, 1), engine.Sub)
+	cut = min(max(cut, 1), e.stage.res())
 	full := e.shownFull()
 	e.stage.cut = cut
 	e.partCut.Set(cut)
@@ -107,11 +155,11 @@ func (e *Editor) partSnapshot() *partSnap {
 // restorePart brings back the stage's frames after the palette came back
 // from a snapshot, keeping today's cut.
 func (e *Editor) restorePart(ps *partSnap) {
-	if !e.onPartStage() || ps == nil || int(e.stage.part) >= len(e.Scene.World.Palette) {
+	if !e.onPartStage() || ps == nil || int(slices.Max(e.stage.parts)) >= len(e.Scene.World.Palette) {
 		return
 	}
 	st := e.stage
-	full := withAbove(append([]uint8(nil), e.Scene.World.Palette[st.part].Part...), ps.above, ps.cut)
+	full := withAbove(e.gather(), ps.above, ps.cut)
 	st.frames = nil
 	for _, f := range ps.frames {
 		st.frames = append(st.frames, append([]uint8(nil), f...))
@@ -123,8 +171,9 @@ func (e *Editor) restorePart(ps *partSnap) {
 	e.showSub(full)
 }
 
-// partTargets is sub-voxel sx, sy, sz of the part being edited and its
-// mirror images on the stage; layers the cut hides are left out.
+// partTargets is voxel sx, sy, sz of the part being edited (counted from
+// its first cell's corner) and its mirror images on the stage, across all
+// its cells; layers the cut hides are left out.
 func (e *Editor) partTargets(sx, sy, sz int) [][3]int {
 	out := [][3]int{{sx, sy, sz}}
 	st := e.stage
@@ -134,16 +183,17 @@ func (e *Editor) partTargets(sx, sy, sz int) [][3]int {
 	if sz >= st.cutOf() {
 		return nil
 	}
+	r := st.res()
 	if e.mirrorX.Peek() {
 		for _, c := range out {
-			if m := [3]int{engine.Sub - 1 - c[0], c[1], c[2]}; !slices.Contains(out, m) {
+			if m := [3]int{r - 1 - c[0], c[1], c[2]}; !slices.Contains(out, m) {
 				out = append(out, m)
 			}
 		}
 	}
 	if e.mirrorY.Peek() {
 		for _, c := range out {
-			if m := [3]int{c[0], engine.Sub - 1 - c[1], c[2]}; !slices.Contains(out, m) {
+			if m := [3]int{c[0], r - 1 - c[1], c[2]}; !slices.Contains(out, m) {
 				out = append(out, m)
 			}
 		}
@@ -170,8 +220,9 @@ func (e *Editor) setVisible(m engine.ID) {
 	e.checkpoint()
 	full := e.shownFull()
 	cut := e.stage.cutOf()
+	r := e.stage.res()
 	for i := range full {
-		if _, _, z := engine.SubCoords(i); z < cut {
+		if _, _, z := fineCoords(i, r); z < cut {
 			full[i] = uint8(m)
 		}
 	}
@@ -279,32 +330,34 @@ func (e *Editor) partPanel() {
 			ui.Icon(icon("layers")).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
 			ui.Text("Layers").Style(small, s.Width(40))
 			ui.Row().Style(s.Grow(1), s.Height(28), s.Radius(14), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
-				for k := 1; k <= engine.Sub; k++ {
-					tip := fmt.Sprintf("Show layers 1–%d, hide the ones above  ([ / ])", k)
-					if k == engine.Sub {
-						tip = "Show every layer  (])"
+				ui.DynamicOn(e.partRes.Get, func(res int) {
+					for k := 1; k <= res; k++ {
+						tip := fmt.Sprintf("Show layers 1–%d, hide the ones above  ([ / ])", k)
+						if k == res {
+							tip = "Show every layer  (])"
+						}
+						ui.Row().Style(s.Grow(1), s.Basis(0), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center),
+							s.Background(func() s.Color {
+								if e.partCut.Get() >= k {
+									return accentDim
+								}
+								return s.RGBA(0, 0, 0, 0)
+							}), s.Hover(s.Background(tileHover))).
+							Label(fmt.Sprintf("Layers up to %d", k)).Tooltip(tip).OnClick(func() { e.setCut(k) }).Children(func() {
+							ui.Text(fmt.Sprint(k)).Style(s.FontSize(11), s.TextColor(func() s.Color {
+								if e.partCut.Get() >= k {
+									return textMain
+								}
+								return textDim
+							}))
+						})
 					}
-					ui.Row().Style(s.Grow(1), s.Basis(0), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center),
-						s.Background(func() s.Color {
-							if e.partCut.Get() >= k {
-								return accentDim
-							}
-							return s.RGBA(0, 0, 0, 0)
-						}), s.Hover(s.Background(tileHover))).
-						Label(fmt.Sprintf("Layers up to %d", k)).Tooltip(tip).OnClick(func() { e.setCut(k) }).Children(func() {
-						ui.Text(fmt.Sprint(k)).Style(s.FontSize(11), s.TextColor(func() s.Color {
-							if e.partCut.Get() >= k {
-								return textMain
-							}
-							return textDim
-						}))
-					})
-				}
+				})
 			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			pill(e.mirrorX, "flip-horizontal-2", "Mirror X", "Mirror edits across the part's middle along X")
-			pill(e.mirrorY, "flip-vertical-2", "Mirror Y", "Mirror edits across the part's middle along Y")
+			pill(e.mirrorX, "flip-horizontal-2", "Mirror X", "Mirror edits across the part's middle along X (across all its cells)")
+			pill(e.mirrorY, "flip-vertical-2", "Mirror Y", "Mirror edits across the part's middle along Y (across all its cells)")
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			act := func(ic, label, tip string, fn func()) {
@@ -374,27 +427,29 @@ func (e *Editor) drawPartAids(p *ui.Painter, v *engine.View) {
 	c := e.in.cell
 	lo := engine.V(float64(c[0]), float64(c[1]), float64(c[2]))
 	cut := st.cutOf()
+	n := float64(st.cells())
+	r := st.res()
 	const u = 1.0 / engine.Sub
-	if cut < engine.Sub {
+	if cut < r {
 		z := float64(cut) * u
-		e.wireBoxV(p, v, lo.Add(engine.V(0, 0, z)), lo.Add(engine.V(1, 1, z)), s.RGBA(120, 200, 255, 0.8), 1.4)
+		e.wireBoxV(p, v, lo.Add(engine.V(0, 0, z)), lo.Add(engine.V(n, n, z)), s.RGBA(120, 200, 255, 0.8), 1.4)
 	}
 	h := float64(cut) * u
 	if e.mirrorX.Peek() {
-		e.wireBoxV(p, v, lo.Add(engine.V(0.5, 0, 0)), lo.Add(engine.V(0.5, 1, h)), s.RGBA(255, 120, 200, 0.75), 1.2)
+		e.wireBoxV(p, v, lo.Add(engine.V(n/2, 0, 0)), lo.Add(engine.V(n/2, n, h)), s.RGBA(255, 120, 200, 0.75), 1.2)
 	}
 	if e.mirrorY.Peek() {
-		e.wireBoxV(p, v, lo.Add(engine.V(0, 0.5, 0)), lo.Add(engine.V(1, 0.5, h)), s.RGBA(255, 120, 200, 0.75), 1.2)
+		e.wireBoxV(p, v, lo.Add(engine.V(0, n/2, 0)), lo.Add(engine.V(n, n/2, h)), s.RGBA(255, 120, 200, 0.75), 1.2)
 	}
 	if !e.onion.Peek() || len(st.frames) < 2 || e.framePlay.Peek() {
 		return
 	}
-	n := len(st.frames)
-	prev := st.frames[(e.frameIdx.Peek()-1+n)%n]
-	cur := e.Scene.World.Palette[st.part].Part
+	nf := len(st.frames)
+	prev := st.frames[(e.frameIdx.Peek()-1+nf)%nf]
+	cur := e.gather()
 	col := s.RGBA(255, 170, 90, 0.6)
 	for i, m := range prev {
-		sx, sy, sz := engine.SubCoords(i)
+		sx, sy, sz := fineCoords(i, r)
 		if m == 0 || cur[i] != 0 || sz >= cut {
 			continue
 		}

@@ -106,7 +106,8 @@ type Editor struct {
 	frameCount *ui.Signal[int]     // how many frames it has
 	frameFPS   *ui.Signal[float64] // how fast they play
 	framePlay  *ui.Signal[bool]    // the stage plays them
-	partCut    *ui.Signal[int]     // the part's layers shown on its stage (1–Sub, Sub for all)
+	partCut    *ui.Signal[int]     // the part's layers shown on its stage (1–res, res for all)
+	partRes    *ui.Signal[int]     // voxels across the part on its stage: Sub, or 2·Sub for a big part
 	mirrorX    *ui.Signal[bool]    // part edits mirror across the part's x middle
 	mirrorY    *ui.Signal[bool]    // and across its y middle
 	onion      *ui.Signal[bool]    // the previous frame shows faintly over the part
@@ -246,6 +247,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.frameFPS = ui.NewSignal(6.0)
 	e.framePlay = ui.NewSignal(false)
 	e.partCut = ui.NewSignal(engine.Sub)
+	e.partRes = ui.NewSignal(engine.Sub)
 	e.mirrorX = ui.NewSignal(false)
 	e.mirrorY = ui.NewSignal(false)
 	e.onion = ui.NewSignal(false)
