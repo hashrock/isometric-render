@@ -37,13 +37,14 @@ var (
 func defaultConverted() ([]BlockType, []*Prefab) {
 	defaultOnce.Do(func() {
 		c := convertPalette(legacyPalette())
-		defaultPal, defaultPieces = withAnimParts(c.pal), c.pieces
+		defaultPal, defaultPieces = withPropParts(withAnimParts(c.pal)), c.pieces
 	})
 	return defaultPal, defaultPieces
 }
 
 // DefaultPalette returns the palette new scenes start with: materials, the
-// pieces of the library's parts, then the animated parts (animparts.go).
+// pieces of the library's parts, then the animated parts (animparts.go),
+// then the static furniture and props (propparts.go).
 func DefaultPalette() []BlockType {
 	pal, _ := defaultConverted()
 	out := make([]BlockType, len(pal))
