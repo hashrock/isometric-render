@@ -61,8 +61,27 @@ type tileItem struct{ icon, label string }
 // tiles is a row of choices, each an icon over its name; the chosen one
 // lights up.
 func tiles(items []tileItem, chosen func() int, choose func(int)) {
+	tileGrid(items, len(items), chosen, choose)
+}
+
+// tileGrid is tiles in rows of cols; a short last row keeps the columns.
+func tileGrid(items []tileItem, cols int, chosen func() int, choose func(int)) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		for start := 0; start < len(items); start += cols {
+			tileRow(items, start, cols, chosen, choose)
+		}
+	})
+}
+
+func tileRow(items []tileItem, start, cols int, chosen func() int, choose func(int)) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		for i, it := range items {
+		for k := range cols {
+			i := start + k
+			if i >= len(items) {
+				ui.Box().Style(s.Grow(1), s.Basis(0))
+				continue
+			}
+			it := items[i]
 			on := func() bool { return chosen() == i }
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.Height(48), s.Gap(3), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
 				s.Background(func() s.Color {

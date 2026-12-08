@@ -259,8 +259,8 @@ func (e *Editor) rightPanel() {
 			tiles([]tileItem{{"sun-dim", "Clear"}, {"cloud-rain", "Rain"}, {"snowflake", "Snow"}}, e.weather.Get, e.weather.Set)
 		})
 		section("aperture", "LOOK", func() {
-			tiles([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"toy-brick", "Mini"}, {"clapperboard", "Cinema"}, {"cassette-tape", "VHS"}},
-				e.look.Get, e.look.Set)
+			tileGrid([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"toy-brick", "Mini"}, {"clapperboard", "Cinema"}, {"cassette-tape", "VHS"}},
+				3, e.look.Get, e.look.Set)
 			ui.Show(func() bool { return e.look.Get() != 0 }, func() {
 				sliderRow("blend", "Strength", e.lookAmt, 0, 1, "%.2f")
 			})
