@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -334,12 +335,28 @@ func (e *Editor) frameBar() {
 				ui.Show(func() bool { return !e.framePlay.Get() }, func() { ui.Icon(icon("play")).Style(s.Width(14), s.Height(14), s.TextColor(textMain)) })
 			})
 			ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
-				btn("minus", "Slower", func() { e.frameFPS.Set(max(1, e.frameFPS.Peek()-1)) })
+				btn("minus", "Slower", func() { e.frameFPS.Set(slower(e.frameFPS.Peek())) })
 				ui.Text(func() string { return fmt.Sprintf("%g fps", e.frameFPS.Get()) }).Style(s.FontSize(12), s.TextColor(textMain), s.Width(44), s.TextAlign(s.Center))
-				btn("plus", "Faster", func() { e.frameFPS.Set(min(30, e.frameFPS.Peek()+1)) })
+				btn("plus", "Faster", func() { e.frameFPS.Set(faster(e.frameFPS.Peek())) })
 			})
 		})
 	})
+}
+
+// slower and faster step a frame rate: by halves below 1 fps (a traffic
+// light), by ones above.
+func slower(f float64) float64 {
+	if f <= 1 {
+		return max(f/2, 0.25)
+	}
+	return math.Floor(f - 0.5)
+}
+
+func faster(f float64) float64 {
+	if f < 1 {
+		return f * 2
+	}
+	return min(math.Floor(f)+1, 30)
 }
 
 // stageSize steps the prefab's size on its stage.

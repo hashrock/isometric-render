@@ -201,7 +201,11 @@ func (e *Editor) EditPart(id engine.ID) {
 	e.stageName.Set(d.Name)
 	e.frameIdx.Set(0)
 	e.frameCount.Set(len(frames))
-	e.frameFPS.Set(max(d.FPS, 4))
+	fps := d.FPS
+	if fps <= 0 {
+		fps = 6
+	}
+	e.frameFPS.Set(fps)
 	e.framePlay.Set(false)
 	e.stamp.Set("")
 	e.changed()
