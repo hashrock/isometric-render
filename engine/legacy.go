@@ -416,5 +416,5 @@ func newLegacyScene(w, d, h int) *Scene {
 		pal[i].build(i)
 	}
 	return &Scene{World: &World{W: w, D: d, H: h, Vox: make([]ID, w*d*h), Palette: pal}, Env: EnvPreset("day"),
-		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}}
+		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}, Look: DefaultLook}
 }

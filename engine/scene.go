@@ -42,8 +42,12 @@ type sceneFile struct {
 // NewScene makes an empty scene of the given size with a floor-less world.
 func NewScene(w, d, h int) *Scene {
 	return &Scene{World: NewWorld(w, d, h), Env: EnvPreset("day"), Prefabs: LibraryPieces(),
-		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}}
+		Camera: Camera{Focus: Vec3{float64(w) / 2, float64(d) / 2, 0}, Zoom: 16}, Look: DefaultLook}
 }
+
+// DefaultLook is a new scene's look: a light tilt-shift, near and far a
+// little soft, as a miniature.
+var DefaultLook = Look{Name: "miniature", Amount: 0.5}
 
 // decodeRLE reads the voxels of a version 1 file: (count, value) byte
 // pairs, base64.
