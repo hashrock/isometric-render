@@ -858,3 +858,65 @@ func TestNewPart(t *testing.T) {
 		t.Fatal("a discarded new part stayed")
 	}
 }
+
+// TestAnimatedPart: frames made on the part's stage animate the part, and
+// opened again with a frame removed it stops, its placed copies following.
+func TestAnimatedPart(t *testing.T) {
+	r := newRig(t, flat())
+	stone := r.e.Scene.World.Named("stone")
+	hb := r.e.hotbar.Peek()
+	hb[r.e.slot.Peek()] = stone
+	r.e.hotbar.Set(hb)
+	r.e.NewPart()
+	r.steps(2)
+	a := r.e.stage.at
+	carve := func(dx, dy float64) {
+		r.click(engine.V(float64(a[0])+dx, float64(a[1])+dy, float64(a[2])+1), 1)
+		r.steps(1)
+	}
+	carve(0.9, 0.9)
+	if err := r.tt.Click("Add a frame: a copy of this one, after it"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	if r.e.frameCount.Peek() != 2 || r.e.frameIdx.Peek() != 1 {
+		t.Fatalf("frames %d, showing %d", r.e.frameCount.Peek(), r.e.frameIdx.Peek())
+	}
+	carve(0.1, 0.9)
+	r.steps(1)
+	r.shot("part-frames")
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	w := r.e.Scene.World
+	id := r.e.currentBlock()
+	b := w.Palette[id]
+	if b.Frames != 2 || b.FPS <= 0 {
+		t.Fatalf("the part has %d frames at %g fps", b.Frames, b.FPS)
+	}
+	f1 := w.Palette[w.FrameOf(id, 1)].Part
+	if string(b.Part) == string(f1) {
+		t.Fatal("the frames are the same")
+	}
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	if w.Get(8, 8, 1) != id || !w.Animated() {
+		t.Fatal("the animated part was not placed")
+	}
+	// again, down to one frame
+	r.e.EditPart(id)
+	r.steps(1)
+	if r.e.frameCount.Peek() != 2 {
+		t.Fatalf("reopened with %d frames", r.e.frameCount.Peek())
+	}
+	r.e.dropFrame()
+	if err := r.tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(1)
+	w = r.e.Scene.World
+	v := w.Get(8, 8, 1)
+	if v == id || w.Palette[v].Frames > 1 || r.e.currentBlock() != v {
+		t.Fatalf("after removing a frame the placed copy is %d (was %d), %d frames", v, id, w.Palette[v].Frames)
+	}
+}

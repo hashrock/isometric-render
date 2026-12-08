@@ -294,9 +294,7 @@ func (e *Editor) stageBar() {
 			}
 			return "Prefab “" + e.stageName.Get() + "”"
 		}).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(textMain), s.NoWrap(true))
-		ui.Show(e.stagePart.Get, func() {
-			ui.Text("Click: add a voxel of the slot's block · Right click: carve · V: paint").Style(small, s.NoWrap(true), s.MarginLeft(8))
-		})
+		ui.Show(e.stagePart.Get, func() { e.frameBar() })
 		ui.Show(func() bool { return !e.stagePart.Get() }, func() { e.stageSize() })
 		ui.Spacer()
 		ui.Button("").Label("Discard").Tooltip("Leave it as it was").OnClick(func() { e.LeaveStage(false) }).Children(func() {
@@ -306,6 +304,40 @@ func (e *Editor) stageBar() {
 		ui.PrimaryButton("").Label("Done").Tooltip("Write it back: every copy follows").OnClick(func() { e.LeaveStage(true) }).Children(func() {
 			ui.Icon(icon("check")).Style(s.Width(14), s.Height(14))
 			ui.Text("Done").Style(s.NoWrap(true))
+		})
+	})
+}
+
+// frameBar is the part's frames on its stage: which one shows, to step,
+// add, drop and play them, and how fast.
+func (e *Editor) frameBar() {
+	btn := func(ic, tip string, on func()) {
+		ui.Row().Style(s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(tileHover))).
+			Label(tip).Tooltip(tip).OnClick(on).Children(func() {
+			ui.Icon(icon(ic)).Style(s.Width(14), s.Height(14), s.TextColor(textMain))
+		})
+	}
+	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MarginLeft(8)).Children(func() {
+		ui.Icon(icon("film")).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
+		ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
+			btn("chevron-left", "Previous frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()-1, true) })
+			ui.Text(func() string { return fmt.Sprintf("Frame %d / %d", e.frameIdx.Get()+1, e.frameCount.Get()) }).
+				Style(s.FontSize(12), s.TextColor(textMain), s.Width(84), s.TextAlign(s.Center))
+			btn("chevron-right", "Next frame", func() { e.framePlay.Set(false); e.showFrame(e.frameIdx.Peek()+1, true) })
+		})
+		btn("copy-plus", "Add a frame: a copy of this one, after it", e.addFrame)
+		ui.Show(func() bool { return e.frameCount.Get() > 1 }, func() {
+			btn("trash-2", "Remove this frame", e.dropFrame)
+			ui.Row().Style(s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(tileHover))).
+				Label("Play").Tooltip("Play the frames").OnClick(func() { e.framePlay.Set(!e.framePlay.Peek()) }).Children(func() {
+				ui.Show(e.framePlay.Get, func() { ui.Icon(icon("pause")).Style(s.Width(14), s.Height(14), s.TextColor(textMain)) })
+				ui.Show(func() bool { return !e.framePlay.Get() }, func() { ui.Icon(icon("play")).Style(s.Width(14), s.Height(14), s.TextColor(textMain)) })
+			})
+			ui.Row().Style(s.Height(30), s.Radius(15), s.Background(tileBg), s.Align(s.Center), s.PaddingX(3), s.Gap(2)).Children(func() {
+				btn("minus", "Slower", func() { e.frameFPS.Set(max(1, e.frameFPS.Peek()-1)) })
+				ui.Text(func() string { return fmt.Sprintf("%g fps", e.frameFPS.Get()) }).Style(s.FontSize(12), s.TextColor(textMain), s.Width(44), s.TextAlign(s.Center))
+				btn("plus", "Faster", func() { e.frameFPS.Set(min(30, e.frameFPS.Peek()+1)) })
+			})
 		})
 	})
 }
@@ -325,7 +357,7 @@ func (e *Editor) stageSize() {
 				}
 				step("minus", -1)
 				ui.Text(func() string {
-					if e.stageName.Get() == "" || e.stage == nil {
+					if e.stageName.Get() == "" || e.stage == nil || e.stage.size == nil {
 						return n
 					}
 					return fmt.Sprintf("%s %d", n, e.stage.size.Get()[a])

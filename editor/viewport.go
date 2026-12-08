@@ -41,6 +41,7 @@ func (e *Editor) toFrame(sx, sy float64) (float64, float64, bool) {
 
 func (e *Editor) update(in *game.Input) {
 	e.now += dt
+	e.playFrames()
 	cam := &e.Scene.Camera
 	if in.Pressed(ui.KeyTab) {
 		e.togglePlay()

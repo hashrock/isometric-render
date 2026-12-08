@@ -95,10 +95,14 @@ type Editor struct {
 	outline    *ui.Signal[float64]
 	camAngle   *ui.Signal[float64] // the camera's angle, for the sun dial
 	layerGauge ui.Element
-	stage      *stageState        // the prefab on its stage, nil in the scene
-	stageName  *ui.Signal[string] // its name, "" in the scene
-	stagePart  *ui.Signal[bool]   // the stage holds a part, not a prefab
-	perf       perfMeter          // frame rate, with ISOFORGE_PERF set
+	stage      *stageState         // the prefab on its stage, nil in the scene
+	stageName  *ui.Signal[string]  // its name, "" in the scene
+	stagePart  *ui.Signal[bool]    // the stage holds a part, not a prefab
+	frameIdx   *ui.Signal[int]     // the part's frame shown on the stage
+	frameCount *ui.Signal[int]     // how many frames it has
+	frameFPS   *ui.Signal[float64] // how fast they play
+	framePlay  *ui.Signal[bool]    // the stage plays them
+	perf       perfMeter           // frame rate, with ISOFORGE_PERF set
 
 	ctx    *ui.Context
 	viewEl ui.Element
@@ -227,6 +231,10 @@ func New(s *engine.Scene, path string) *Editor {
 	e.camAngle = ui.NewSignal(s.Camera.Angle)
 	e.stageName = ui.NewSignal("")
 	e.stagePart = ui.NewSignal(false)
+	e.frameIdx = ui.NewSignal(0)
+	e.frameCount = ui.NewSignal(1)
+	e.frameFPS = ui.NewSignal(6.0)
+	e.framePlay = ui.NewSignal(false)
 	e.gpuOn = ui.NewSignal(true)
 	e.insideName = ui.NewSignal("")
 	e.rot = ui.NewSignal(0)

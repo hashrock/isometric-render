@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hashrock/isometric-render/engine"
@@ -19,8 +20,11 @@ const stageRoom = 8   // how far past its size it may grow
 type stageState struct {
 	main       *engine.Scene
 	name       string
-	part       engine.ID // the part on the stage, 0 for a prefab
+	part       engine.ID // the entry shown on the stage, the frame being edited; 0 for a prefab
 	fresh      bool      // the part was made for the stage: Discard drops it
+	first      engine.ID // the part's first entry in the scene, 0 when fresh
+	def        engine.PartDef
+	frames     [][]uint8 // the part's frames, the one shown in part's entry
 	at         [3]int    // the prefab's min corner on the stage, the part's cell
 	size       *ui.Signal[[3]int]
 	before     snapshot // the scene as it was, for undo
@@ -120,7 +124,9 @@ func (e *Editor) NewPart() {
 }
 
 // EditPart opens part id on its stage, magnified, to carve it voxel by
-// voxel; id 0 makes a new part of the block in the hotbar slot.
+// voxel and frame by frame; id 0 makes a new part of the block in the
+// hotbar slot. The stage shows one frame at a time, in an entry of its
+// own; Done writes every frame back.
 func (e *Editor) EditPart(id engine.ID) {
 	if e.stage != nil {
 		e.LeaveStage(true)
@@ -129,51 +135,179 @@ func (e *Editor) EditPart(id engine.ID) {
 		e.Leave()
 	}
 	main := e.Scene
-	const n = 5
-	w := stageFloor(n, n, 3, clonePalette(main.World.Palette))
+	var d engine.PartDef
+	var first engine.ID
 	fresh := id == 0
 	if fresh {
 		src := e.currentBlock()
 		base := "part"
-		if b := w.Block(src); b != nil {
+		sub := make([]uint8, engine.Sub*engine.Sub*engine.Sub)
+		if b := main.World.Block(src); b != nil {
 			base, _ = engine.SplitTurn(b.Name)
+			if i := strings.LastIndex(base, "#"); i > 0 {
+				base = base[:i]
+			}
 			base += "-part"
 		}
-		if b := w.Block(src); b != nil && b.IsPart() {
-			id = w.NewPart(e.freeName(base), 0)
-			if id != 0 {
-				copy(w.Palette[id].Part, b.Part)
-				w.Palette[id].Color = b.Color
-				w.UpdatePart(id)
+		if b := main.World.Block(src); b != nil && b.IsPart() {
+			if pd, _, ok := main.World.PartOf(src); ok {
+				d = pd
+				d.Tags = ""
 			}
 		} else {
-			id = w.NewPart(e.freeName(base), src)
+			// the material, with its relief
+			tmp := &engine.World{Palette: main.World.Palette}
+			if pid := tmp.NewPart("tmp", src); pid != 0 {
+				copy(sub, tmp.Palette[pid].Part)
+			}
+			d.Sub = sub
 		}
-		if id == 0 {
-			e.toast("The palette is full")
+		if d.Sub == nil {
+			d.Sub = sub
+		}
+		d.Name = e.freeName(base)
+	} else {
+		var ok bool
+		if d, first, ok = main.World.PartOf(id); !ok {
 			return
 		}
 	}
-	bt := w.Block(id)
-	if bt == nil || !bt.IsPart() {
+	const n = 5
+	pal := clonePalette(main.World.Palette)
+	w := stageFloor(n, n, 3, pal)
+	shown := w.NewPart(d.Name, 0)
+	if shown == 0 {
+		e.toast("The palette is full")
 		return
 	}
+	copy(w.Palette[shown].Part, d.Sub)
+	w.UpdatePart(shown)
 	at := [3]int{n / 2, n / 2, 1}
-	w.Set(at[0], at[1], at[2], id)
+	w.Set(at[0], at[1], at[2], shown)
 	sc := stageScene(main, w)
 	sc.Camera = engine.Camera{Angle: main.Camera.Angle, Focus: engine.V(float64(at[0])+0.5, float64(at[1])+0.5, float64(at[2])+0.4), Zoom: 90}
-	st := &stageState{main: main, name: bt.Name, part: id, fresh: fresh, at: at, before: e.snapshot(),
+	frames := [][]uint8{append([]uint8(nil), d.Sub...)}
+	for _, f := range d.More {
+		frames = append(frames, append([]uint8(nil), f...))
+	}
+	st := &stageState{main: main, name: d.Name, part: shown, fresh: fresh, first: first, def: d, frames: frames, at: at, before: e.snapshot(),
 		undo: e.undo, redo: e.redo, angle: e.angleTo, zoom: e.zoomTo, focus: e.focusTo}
 	e.stage = st
 	e.undo, e.redo = nil, nil
 	e.swapScene(sc)
-	e.in = insideState{kind: insidePart, cell: at, part: id, name: bt.Name, zoom: 90, focus: sc.Camera.Focus}
-	e.insideName.Set(bt.Name)
-	e.stageName.Set(bt.Name)
+	e.in = insideState{kind: insidePart, cell: at, part: shown, name: d.Name, zoom: 90, focus: sc.Camera.Focus}
+	e.insideName.Set(d.Name)
 	e.stagePart.Set(true)
+	e.stageName.Set(d.Name)
+	e.frameIdx.Set(0)
+	e.frameCount.Set(len(frames))
+	e.frameFPS.Set(max(d.FPS, 4))
+	e.framePlay.Set(false)
 	e.stamp.Set("")
 	e.changed()
-	e.toast(fmt.Sprintf("Editing part “%s” — click to add voxels, right click to carve, Done to finish", bt.Name))
+	e.toast(fmt.Sprintf("Editing part “%s” — click to add voxels, right click to carve, Done to finish", d.Name))
+}
+
+// keepFrame stores the frame shown into the part's frames.
+func (e *Editor) keepFrame() {
+	st := e.stage
+	if st == nil || st.part == 0 {
+		return
+	}
+	copy(st.frames[e.frameIdx.Peek()], e.Scene.World.Palette[st.part].Part)
+}
+
+// showFrame shows frame k of the part on the stage, keeping the one shown
+// if keep.
+func (e *Editor) showFrame(k int, keep bool) {
+	st := e.stage
+	if st == nil || st.part == 0 {
+		return
+	}
+	if keep {
+		e.keepFrame()
+	}
+	k = ((k % len(st.frames)) + len(st.frames)) % len(st.frames)
+	w := e.Scene.World
+	copy(w.Palette[st.part].Part, st.frames[k])
+	w.UpdatePart(st.part)
+	e.frameIdx.Set(k)
+	e.frameCount.Set(len(st.frames))
+	e.iconsChanged()
+	e.changed()
+}
+
+// addFrame puts a copy of the frame shown after it, and shows the copy.
+func (e *Editor) addFrame() {
+	st := e.stage
+	if st == nil || st.part == 0 {
+		return
+	}
+	e.framePlay.Set(false)
+	e.keepFrame()
+	k := e.frameIdx.Peek()
+	cp := append([]uint8(nil), st.frames[k]...)
+	st.frames = append(st.frames[:k+1], append([][]uint8{cp}, st.frames[k+1:]...)...)
+	e.showFrame(k+1, false)
+}
+
+// dropFrame removes the frame shown, unless it is the only one.
+func (e *Editor) dropFrame() {
+	st := e.stage
+	if st == nil || st.part == 0 || len(st.frames) < 2 {
+		return
+	}
+	e.framePlay.Set(false)
+	k := e.frameIdx.Peek()
+	st.frames = append(st.frames[:k], st.frames[k+1:]...)
+	e.showFrame(min(k, len(st.frames)-1), false)
+}
+
+// playFrames steps the part's frames at its fps while the preview plays.
+func (e *Editor) playFrames() {
+	st := e.stage
+	if st == nil || st.part == 0 || !e.framePlay.Peek() || len(st.frames) < 2 {
+		return
+	}
+	if k := int(e.now*e.frameFPS.Peek()) % len(st.frames); k != e.frameIdx.Peek() {
+		e.showFrame(k, true)
+	}
+}
+
+// writePart writes part d to scene main: as a new part when the stage
+// made it, else over the part it came from, which may move (the hotbar
+// follows). st.first is where it is after.
+func (e *Editor) writePart(main *engine.Scene, st *stageState, d engine.PartDef) error {
+	w := main.World
+	if st.first == 0 {
+		at := len(w.Palette)
+		if err := w.AddPart(d); err != nil {
+			return err
+		}
+		st.first = engine.ID(at)
+		return nil
+	}
+	old := st.first
+	n := (1 + len(st.def.More))
+	stride := 1
+	if st.def.Turn {
+		stride = 4
+	}
+	at, err := main.SetPart(old, d)
+	if err != nil {
+		return err
+	}
+	st.first = at
+	if at != old {
+		hb := e.hotbar.Peek()
+		for i, v := range hb {
+			if v >= old && int(v) < int(old)+n*stride {
+				hb[i] = at + (v-old)%engine.ID(stride)
+			}
+		}
+		e.hotbar.Set(hb)
+	}
+	return nil
 }
 
 // LeaveStage goes back to the scene, writing the prefab or part back if
@@ -188,8 +322,17 @@ func (e *Editor) LeaveStage(keep bool) {
 	sc := e.Scene
 	main := st.main
 	if keep && st.part != 0 {
-		// the part's voxels live in the palette, and so do new parts
-		main.World.Palette = sc.World.Palette
+		e.keepFrame()
+		d := st.def
+		d.Sub, d.More = st.frames[0], st.frames[1:]
+		d.FPS = 0
+		if len(d.More) > 0 {
+			d.FPS = e.frameFPS.Peek()
+		}
+		if err := e.writePart(main, st, d); err != nil {
+			e.toast("The part was not written: " + err.Error())
+			keep = false
+		}
 	}
 	if keep && st.part == 0 {
 		// the stage's prefabs are the truth now: undo inside it may have
@@ -218,6 +361,7 @@ func (e *Editor) LeaveStage(keep bool) {
 	e.stage = nil
 	e.stageName.Set("")
 	e.stagePart.Set(false)
+	e.framePlay.Set(false)
 	e.undo, e.redo = st.undo, st.redo
 	if keep {
 		e.undo = append(e.undo, st.before)
@@ -230,7 +374,7 @@ func (e *Editor) LeaveStage(keep bool) {
 	case st.part != 0 && keep:
 		// ready to place
 		hb := e.hotbar.Peek()
-		hb[e.slot.Peek()] = st.part
+		hb[e.slot.Peek()] = st.first
 		e.hotbar.Set(hb)
 		e.palTab.Set(1)
 		e.toast(fmt.Sprintf("Part “%s” is in the hotbar: click to place it", st.name))
