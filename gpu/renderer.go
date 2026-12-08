@@ -280,7 +280,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"BgTop": lin(env.BgTop), "BgBot": lin(env.BgBottom), "Exposure": float32(env.Exposure),
 		"Fog": float32(env.Fog), "DepthMin": float32(dmin), "DepthMax": float32(dmax), "Outline": float32(f.Outline),
 		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
-		"ReflectDist": float32(engine.ReflectDist), "ReflectDim": float32(engine.ReflectDim),
+		"ReflectDist": float32(engine.ReflectDist), "ReflectDim": float32(engine.ReflectDim), "ReflectFade": float32(engine.ReflectFade), "ReflectMax": float32(engine.ReflectMax),
 		"SunLum": float32(math.Max(env.SunIntensity*math.Max(sun.Z, 0), 1e-3)), "Time": float32(f.Time),
 		"EntryW": float32(entryW), "PerRow": float32(perRow),
 	}

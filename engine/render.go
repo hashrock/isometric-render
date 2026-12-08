@@ -404,15 +404,19 @@ func newGlossEnv(env *Env, v *View) glossEnv {
 const (
 	ReflectDist = 56
 	ReflectDim  = 0.8
+	// ReflectFade is how far, in cells, what is mirrored has faded about
+	// two thirds into the sky: near the water it is clear, further up soft
+	ReflectFade = 12.0
+	// ReflectMax is about the brightest a mirrored thing gets
+	ReflectMax = 1.2
 )
 
-// ripple returns the normal of a glossy top face at p: tilted texel by
-// texel by slow waves across the rows, swaying with time, and a little
-// noise.
+// ripple returns the normal of a glossy top face at p: tilted by crossing
+// waves, smooth from point to point, swaying with time.
 func ripple(p Vec3, t float64) Vec3 {
-	qx, qy := math.Floor(p.X*TexSize), math.Floor(p.Y*TexSize)
-	hx, hy, _ := whash(qx, qy, 3)
-	return Vec3{0.02*math.Sin(qy*0.9+t*1.7) + 0.008*(hx-0.5), 0.02*math.Sin(qx*0.9+t*1.3) + 0.008*(hy-0.5), 1}.Norm()
+	nx := 0.02*math.Sin(p.Y*4.1+p.X*1.3+t*1.7) + 0.008*math.Sin(p.X*7.3-p.Y*2.9+t*2.3)
+	ny := 0.02*math.Sin(p.X*3.7-p.Y*1.1+t*1.3) + 0.008*math.Sin(p.Y*6.7+p.X*3.1-t*2.1)
+	return Vec3{nx, ny, 1}.Norm()
 }
 
 // gloss returns the reflected light at a glossy top face at pt: what the
@@ -424,11 +428,15 @@ func gloss(w *World, lm *Lightmap, g *glossEnv, light, pt Vec3, t float64, vd Ve
 	d := vd.Mul(-1)
 	r := d.Sub(n.Mul(2 * d.Dot(n)))
 	o := Vec3{pt.X, pt.Y, pt.Z + 1e-3}
-	if h := w.TraceAt(o, r, ReflectDist, [3]int{-1, -1, -1}, t); h.Hit && h.VFace >= 0 {
-		c, _ := shadeHit(w, lm, nil, h, o.Add(r.Mul(h.T)), 0, Weather{}, t, vd)
-		return c.Mul(ReflectDim)
-	}
 	lit := clamp01((light.X + light.Y + light.Z) / 3 / g.sunLum)
 	spec := math.Pow(max(n.Dot(g.glintDir), 0), 400) * 2.5 * lit
-	return g.sky.Mul(0.4 + 0.6*lit).Add(g.sun.Mul(spec))
+	sky := g.sky.Mul(0.4 + 0.6*lit).Add(g.sun.Mul(spec))
+	if h := w.TraceAt(o, r, ReflectDist, [3]int{-1, -1, -1}, t); h.Hit && h.VFace >= 0 {
+		c, _ := shadeHit(w, lm, nil, h, o.Add(r.Mul(h.T)), 0, Weather{}, t, vd)
+		// what is mirrored fades into the sky with its distance, and a
+		// bright bulb mirrors as a soft glow rather than a hard spark
+		c = Vec3{c.X / (1 + c.X/ReflectMax), c.Y / (1 + c.Y/ReflectMax), c.Z / (1 + c.Z/ReflectMax)}
+		return sky.Lerp(c.Mul(ReflectDim), math.Exp(-h.T/ReflectFade))
+	}
+	return sky
 }

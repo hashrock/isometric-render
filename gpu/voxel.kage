@@ -47,6 +47,8 @@ var GlintDir vec3
 var SunLum float
 var ReflectDist float // how far a glossy face's reflection reaches
 var ReflectDim float  // how much of what it mirrors comes back
+var ReflectFade float // how far what is mirrored fades into the sky
+var ReflectMax float  // about the brightest a mirrored thing gets
 var TopZ float        // the height above the highest solid cell
 var Time float
 var EntryW float // atlas: texels across a palette entry
@@ -1025,10 +1027,9 @@ func shadeAt(hp vec3, id, face, sub, subPart int, relief bool, cx, cy, cz int, w
 // ripple is engine.ripple: the normal of a glossy top face at p, tilted
 // texel by texel by slow waves across the rows and a little noise.
 func ripple(p vec3) vec3 {
-	qx := floor(p.x * 8)
-	qy := floor(p.y * 8)
-	h := whash(vec3(qx, qy, 3))
-	return normalize(vec3(0.02*sin(qy*0.9+Time*1.7)+0.008*(h.x-0.5), 0.02*sin(qx*0.9+Time*1.3)+0.008*(h.y-0.5), 1))
+	nx := 0.02*sin(p.y*4.1+p.x*1.3+Time*1.7) + 0.008*sin(p.x*7.3-p.y*2.9+Time*2.3)
+	ny := 0.02*sin(p.x*3.7-p.y*1.1+Time*1.3) + 0.008*sin(p.y*6.7+p.x*3.1-Time*2.1)
+	return normalize(vec3(nx, ny, 1))
 }
 
 // gloss is engine.gloss where the mirrored line of sight escapes: the sky,
@@ -1082,7 +1083,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		brel := mb.w < -0.5
 		c, l := shadeAt(bp, bid, bf, bs, bpart, brel, bx, by, bz, b == 0)
 		if b == 1 {
-			refl = c * ReflectDim
+			// what is mirrored fades into the sky with its distance
+			// a bright bulb mirrors as a soft glow rather than a hard spark
+			c = c / (1 + c/ReflectMax)
+			refl = mix(gloss(gn, light), c*ReflectDim, exp(-ma.w/ReflectFade))
 			break
 		}
 		hit = true
