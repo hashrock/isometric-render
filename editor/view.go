@@ -116,7 +116,7 @@ func (e *Editor) toolbar() {
 var toolIcons = []string{"pencil", "square-dashed", "eraser", "pipette", "lightbulb", "cat", "paintbrush"}
 
 // toolOrder is how the tools sit in the panel.
-var toolOrder = []Tool{ToolPen, ToolPaint, ToolRect, ToolErase, ToolPick, ToolLight, ToolSprite}
+var toolOrder = []Tool{ToolPen, ToolPaint, ToolRect, ToolErase, ToolPick, ToolLight, ToolCat}
 
 func (e *Editor) leftPanel() {
 	ui.Column().Style(side).Children(func() {
@@ -200,7 +200,7 @@ func (e *Editor) leftPanel() {
 						ui.Text(l[1]).Style(small)
 					})
 				}
-				ui.Text("Drop PNG / GIF on the view to add sprites").Style(small, s.MarginTop(4))
+				ui.Text("Drop a scene (.json) on the view to open it").Style(small, s.MarginTop(4))
 			})
 		}).Style(s.Width(s.Fill))
 	})
@@ -276,41 +276,8 @@ func (e *Editor) rightPanel() {
 				pill(e.gpuOn, "cpu", "GPU", "GPU renderer (Metal / D3D / GL)")
 			})
 		})
-		section("cat", "SPRITES  (P)", func() {
-			ui.Dynamic(func() {
-				e.dirtyName.Get() // rebuild when the scene changes
-				for _, d := range e.Scene.Defs {
-					name := d.Name
-					on := func() bool { return e.spriteSel.Get() == name }
-					ic := "image-plus"
-					if d.Character() {
-						ic = "cat"
-					}
-					ui.Row().Style(s.Width(s.Fill), s.Height(30), s.PaddingX(10), s.Gap(8), s.Align(s.Center), s.Radius(7),
-						s.Background(func() s.Color {
-							if on() {
-								return accentDim
-							}
-							return tileBg
-						}), s.BorderWidth(1), s.BorderColor(func() s.Color {
-							if on() {
-								return accent
-							}
-							return s.RGBA(0, 0, 0, 0)
-						}), s.Hover(s.Background(tileHover))).
-						OnClick(func() { e.spriteSel.Set(name); e.tool.Set(ToolSprite) }).
-						Children(func() {
-							ui.Icon(icon(ic)).Style(s.Width(14), s.Height(14), s.TextColor(textDim))
-							ui.Text(name).Style(s.FontSize(12), s.TextColor(textMain), s.Grow(1))
-							ui.Text(d.Layout).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.45)))
-						})
-				}
-			})
-			ui.Button("").Label("Import PNG / GIF").Style(s.Width(s.Fill)).OnClick(func() { e.importDialog() }).Children(func() {
-				ui.Icon(icon("image-plus")).Style(s.Width(14), s.Height(14))
-				ui.Text("Import PNG / GIF…").Style(s.NoWrap(true))
-			})
-			ui.Text("3×4 sheets load as RPG Maker characters (the first is the player in Play); other PNGs are strips of square frames.").Style(small)
+		section("cat", "CAT TOOL  (P)", func() {
+			ui.Text("Click the ground to place the black cat; right click near one to remove it. The first cat is the player in Play.").Style(small)
 		})
 	})
 }
@@ -381,27 +348,6 @@ func (e *Editor) dropFiles(files []string) {
 				continue
 			}
 			e.LoadScene(sc, f)
-		case ".png", ".gif":
-			if err := e.ImportSprite(f); err != nil {
-				e.toast("Import failed: " + err.Error())
-				continue
-			}
-			if e.hover.ok {
-				e.addEntity(e.hover.point)
-			}
-		}
-	}
-}
-
-func (e *Editor) importDialog() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Import sprite", Multiple: true,
-		Filters: []mygo.FileFilter{{Name: "Images", Extensions: []string{"png", "gif"}}}})
-	if err != nil {
-		return
-	}
-	for _, p := range paths {
-		if err := e.ImportSprite(p); err != nil {
-			e.toast("Import failed: " + err.Error())
 		}
 	}
 }
@@ -472,9 +418,6 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.sunAz.Set(sc.Env.SunAzimuth)
 	e.sunEl.Set(sc.Env.SunElevation)
 	e.exposure.Set(sc.Env.Exposure)
-	if len(sc.Defs) > 0 {
-		e.spriteSel.Set(sc.Defs[0].Name)
-	}
 	e.playing.Set(false)
 	e.mu.Lock()
 	e.baked = nil
@@ -482,8 +425,6 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.mu.Unlock()
 	e.frame = nil
 	e.frameRes.Store(nil)
-	sc.Sprites()
-	e.spriteGen++
 	e.changed()
 	e.dirtyName.Set(false)
 }

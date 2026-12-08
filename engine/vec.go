@@ -1,7 +1,7 @@
 // Package engine is a CPU isometric voxel renderer: block worlds lit by a
 // baked, soft lightmap (sky occlusion, soft sun shadows, point lights and a
-// cheap bounce), drawn in 2:1 dimetric projection, with depth-tested 2D
-// sprites composited on top.
+// cheap bounce), drawn in 2:1 dimetric projection, with a voxel cat traced into the
+// picture with depth.
 package engine
 
 import "math"

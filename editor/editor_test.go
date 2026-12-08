@@ -14,13 +14,12 @@ import (
 	"github.com/hashrock/isometric-render/engine"
 )
 
-// flat makes a 16×16 grass floor scene with a hero on it.
+// flat makes a 16×16 grass floor scene with the cat on it.
 func flat() *engine.Scene {
 	s := engine.NewScene(16, 16, 8)
 	s.World.Fill(0, 0, 0, 15, 15, 0, engine.BGrass)
 	s.Camera = engine.Camera{Focus: engine.V(8, 8, 1), Zoom: 24}
-	s.Defs = []engine.SpriteDef{{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", FPS: 6, PPU: 12}}
-	s.Entities = []engine.Entity{{Name: "hero", Sprite: "hero", Pos: engine.V(4.5, 4.5, 1), Facing: 90, Silhouette: true}}
+	s.Entities = []engine.Entity{{Name: "cat", Sprite: s.AddCat(), Pos: engine.V(4.5, 4.5, 1), Facing: 90, Silhouette: true}}
 	return s
 }
 
@@ -190,7 +189,7 @@ func TestLayerMode(t *testing.T) {
 	r.shot("layer")
 }
 
-func TestLightsAndSprites(t *testing.T) {
+func TestLightsAndCats(t *testing.T) {
 	r := newRig(t, flat())
 	r.key(ui.KeyL)
 	r.click(engine.V(10.5, 10.5, 1), 0)
@@ -203,8 +202,16 @@ func TestLightsAndSprites(t *testing.T) {
 	}
 	r.key(ui.KeyP)
 	r.click(engine.V(12.5, 6.5, 1), 0)
-	if len(r.e.Scene.Entities) != 2 {
-		t.Fatalf("%d entities after placing a sprite", len(r.e.Scene.Entities))
+	if n := len(r.e.Scene.Entities); n != 2 || r.e.Scene.Entities[1].Sprite != "cat" {
+		t.Fatalf("%d entities after placing a cat", n)
+	}
+	r.click(engine.V(12.5, 6.5, 1), 1)
+	if n := len(r.e.Scene.Entities); n != 1 {
+		t.Fatalf("right click left %d cats", n)
+	}
+	r.e.Undo()
+	if n := len(r.e.Scene.Entities); n != 2 {
+		t.Fatalf("undo brought back %d cats, want 2", n)
 	}
 }
 

@@ -86,13 +86,10 @@ func (r *Rig) LightOn(n Vec3) Vec3 {
 	return pick(n.X, r.Light[0], r.Light[1]).Add(pick(n.Y, r.Light[2], r.Light[3])).Add(pick(n.Z, r.Light[4], r.Light[5]))
 }
 
-// Voxel reports whether the sprite is drawn as a voxel model in the scene.
-func (s *Sprite) Voxel() bool { return s != nil && s.Def.Voxel != "" }
-
-// RigOf places entity e's model at time t, lit by L (nil: white light),
-// or returns nil when its sprite is not a voxel model.
-func RigOf(e *Entity, s *Sprite, L *Lighter, t float64) *Rig {
-	if !s.Voxel() || s.Def.Voxel != "cat" {
+// RigOf places entity e's model, of def d, at time t, lit by L (nil:
+// white light), or returns nil when d is not a voxel model.
+func RigOf(e *Entity, d *SpriteDef, L *Lighter, t float64) *Rig {
+	if d == nil || d.Voxel != "cat" {
 		return nil
 	}
 	t += e.Phase
@@ -107,15 +104,11 @@ func RigOf(e *Entity, s *Sprite, L *Lighter, t float64) *Rig {
 			p = catJumpPose(1).lerp(catJumpPose(2), -u)
 		}
 	case e.Moving:
-		p = catTrot(2 * math.Pi * t * s.Def.FPS / catWalk)
+		p = catTrot(2 * math.Pi * t * catFPS / catWalk)
 	default:
 		p = catStand(t)
 	}
-	scale := e.Scale
-	if scale <= 0 {
-		scale = 1
-	}
-	vox := catVox * catPPU / s.Def.PPU * scale // a voxel, in cells
+	vox := catVox * catPPU / d.ppu() * e.scale() // a voxel, in cells
 	a := e.Facing * math.Pi / 180
 	c, sn := math.Cos(a), math.Sin(a)
 	turn := func(m Vec3) Vec3 { return Vec3{c*m.X - sn*m.Y, sn*m.X + c*m.Y, m.Z} }
@@ -128,13 +121,12 @@ func RigOf(e *Entity, s *Sprite, L *Lighter, t float64) *Rig {
 			H:  b.hi.Sub(b.lo).Mul(vox / 2),
 		})
 	}
-	g := Vec3{e.Glow, e.Glow, e.Glow}
 	for i, n := range [6]Vec3{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}} {
 		if L == nil {
 			r.Light[i] = Vec3{1, 1, 1}.Mul(0.75 + 0.25*n.Z)
 			continue
 		}
-		r.Light[i] = L.At(e.Pos.Add(Vec3{0, 0, 8 * vox}).Add(n.Mul(6*vox)), n, false).Add(g)
+		r.Light[i] = L.At(e.Pos.Add(Vec3{0, 0, 8 * vox}).Add(n.Mul(6*vox)), n)
 	}
 	return r
 }

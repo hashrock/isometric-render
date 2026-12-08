@@ -2,8 +2,8 @@ package main
 
 // The isometric voxel renderer on the GPU. Each pixel walks the block grid
 // along the line of sight (orthographic, toward -Dir), shades the face it
-// hits with its texture and the baked lightmap, composites the sprites
-// with depth, adds glow around lights, and tone maps.
+// hits with its texture and the baked lightmap, traces the voxel models
+// (the cat) with depth, adds glow around lights, and tone maps.
 //
 // image0: blocks, z slices tiled (R = palette index, G = exposed faces mask)
 // image1: lightmap atlas, (N+1)² texels per face, value = (L/(1+L))^(1/2.2)
@@ -15,7 +15,7 @@ package main
 //         x=26 its frame's first face in the cell (16 bits); from x=32 two
 //         texels per sub-voxel:
 //         (material, open faces, faces before it low byte), (high byte);
-//         then the sprite frames
+//         then the column heights, from row HMapY
 
 // camera, in DIPs
 var Ex vec2
@@ -56,13 +56,9 @@ var Weather vec4 // kind (1 rain, 2 snow), amount, the top of the air, half the 
 var WScale float // DIPs per screen unit
 var WFocus float // the focus's depth
 
-// sprites, far to near
-var NSpr int
-var SprRect [32]vec4 // x, y, w, h in DIPs
-var SprSrc [32]vec4  // x, y, w, h in atlas pixels
-var SprA [32]vec4    // feet depth, depth per DIP upward, silhouette, flip
-var SprTint [32]vec4 // light rgb, shadow radius
-var SprFeet [32]vec4 // feet x, y, z
+// contact shadows of the characters
+var NShadow int
+var Shadow [32]vec4 // feet x, y, z, radius
 
 // voxel models: blocks placed in the world, traced as the blocks are
 var NRigBox int
@@ -1148,11 +1144,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			}
 		}
 		hdepth = dot(hp-Focus, Dir)
-		// contact shadows of sprites standing on this top face
+		// contact shadows of characters standing on this top face
 		if face == 4 {
-			for i := 0; i < NSpr; i++ {
-				r := SprTint[i].w
-				ft := SprFeet[i].xyz
+			for i := 0; i < NShadow; i++ {
+				r := Shadow[i].w
+				ft := Shadow[i].xyz
 				if r > 0 && abs(hp.z-ft.z) < 0.02 {
 					dd := (hp.xy - ft.xy) / r
 					d2 := dot(dd, dd)
@@ -1187,39 +1183,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	out := aces(col * Exposure)
-
-	// sprites
-	for i := 0; i < NSpr; i++ {
-		r := SprRect[i]
-		if pos.x < r.x || pos.y < r.y || pos.x >= r.x+r.z || pos.y >= r.y+r.w {
-			continue
-		}
-		s := SprSrc[i]
-		a := SprA[i]
-		fx := (pos.x - r.x) / r.z
-		if a.w > 0 {
-			fx = 1 - fx
-		}
-		fy := (pos.y - r.y) / r.w
-		c := image3At(vec2(s.x+min(floor(fx*s.z), s.z-1)+0.5, s.y+min(floor(fy*s.w), s.w-1)+0.5))
-		if c.a <= 0 {
-			continue
-		}
-		up := r.y + r.w - SprFeet[i].w - pos.y
-		if up < 0 {
-			up *= -3 // below the feet: on the ground nearer the viewer
-		}
-		sd := a.x + up*a.y + 0.35
-		if hit && hdepth > sd {
-			if a.z > 0 && hdepth > sd+0.6 && c.a > 0.5 {
-				out = out*0.55 + vec3(0.667, 0.804, 1.0)*0.45*vec3(1)
-			}
-			continue
-		}
-		lin := srgbToLinear(c.rgb / c.a)
-		sc := aces(lin * SprTint[i].rgb * Exposure)
-		out = out*(1-c.a) + sc*c.a
-	}
 
 	// a model behind the blocks: a faint silhouette keeps it findable
 	if rigBehind >= 0 && RigAlb[rigBehind].w > 0 && rt > tw+0.6 {

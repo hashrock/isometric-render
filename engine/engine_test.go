@@ -42,23 +42,27 @@ func TestSceneRoundTrip(t *testing.T) {
 	if !slices.Equal(l.World.Vox, s.World.Vox) || len(l.Entities) != len(s.Entities) || len(l.Lights) != len(s.Lights) {
 		t.Fatal("scene changed on a round trip")
 	}
-	sp, errs := l.Sprites()
-	if len(errs) > 0 {
-		t.Fatal(errs)
+	if sp := l.Sprites(); sp["cat"] == nil || len(l.Entities) != 1 || l.Entities[0].Sprite != "cat" {
+		t.Fatal("the cat did not come back")
 	}
-	for _, name := range []string{"cat", "hero", "slime", "flame"} {
-		if sp[name] == nil || len(sp[name].Frames) == 0 {
-			t.Fatalf("sprite %s did not load", name)
-		}
+}
+
+// TestOldSpritesDropped: an older file's image sprites, and what stands
+// as them, are left out on load; its cat stays.
+func TestOldSpritesDropped(t *testing.T) {
+	s := NewScene(4, 4, 2)
+	s.Defs = []SpriteDef{{Name: "hero", Src: "hero.png"}, {Name: "cat", Src: "builtin:cat", PPU: 24}}
+	s.Entities = []Entity{{Name: "h", Sprite: "hero"}, {Name: "c", Sprite: "cat"}}
+	p := filepath.Join(t.TempDir(), "s.json")
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
 	}
-	if n := len(sp["hero"].Frames); n != 12 {
-		t.Fatalf("hero has %d frames, want 12", n)
+	l, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := len(sp["cat"].Frames); n != 8*catFrames {
-		t.Fatalf("cat has %d frames, want %d", n, 8*catFrames)
-	}
-	if sp["flame"].Def.Layout != "gif" || len(sp["flame"].Frames) != 6 {
-		t.Fatalf("flame gif: %s, %d frames", sp["flame"].Def.Layout, len(sp["flame"].Frames))
+	if len(l.Defs) != 1 || l.Defs[0].Voxel != "cat" || len(l.Entities) != 1 || l.Entities[0].Name != "c" {
+		t.Fatalf("defs %v, entities %v", l.Defs, l.Entities)
 	}
 }
 
@@ -90,8 +94,8 @@ func TestLightIsSoft(t *testing.T) {
 	s.World.Fill(6, 0, 1, 6, 11, 3, BWhite) // a wall
 	s.Env = EnvPreset("day")
 	L := s.Lighter(QualityHigh)
-	open := L.At(V(2.5, 6.5, 1.01), V(0, 0, 1), false)
-	corner := L.At(V(5.97, 6.5, 1.01), V(0, 0, 1), false)
+	open := L.At(V(2.5, 6.5, 1.01), V(0, 0, 1))
+	corner := L.At(V(5.97, 6.5, 1.01), V(0, 0, 1))
 	if corner.Y >= open.Y {
 		t.Fatalf("a concave corner is not darker: %v vs %v", corner, open)
 	}
@@ -100,8 +104,8 @@ func TestLightIsSoft(t *testing.T) {
 	L = s.Lighter(QualityHigh)
 	s.World.Set(2, 2, 1, BLamp)
 	L2 := s.Lighter(QualityHigh)
-	near := L2.At(V(3.5, 2.5, 1.01), V(0, 0, 1), false)
-	before := L.At(V(3.5, 2.5, 1.01), V(0, 0, 1), false)
+	near := L2.At(V(3.5, 2.5, 1.01), V(0, 0, 1))
+	before := L.At(V(3.5, 2.5, 1.01), V(0, 0, 1))
 	if near.X <= before.X {
 		t.Fatalf("the lamp adds no light: %v vs %v", near, before)
 	}
@@ -377,56 +381,13 @@ func TestGIF(t *testing.T) {
 	}
 }
 
-// TestCatFacesItsWay: the cat's frame turns with its heading and with the
-// camera, and walks only when moving.
-func TestCatFacesItsWay(t *testing.T) {
-	sp, err := LoadSprite(catDef(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := Camera{Zoom: 20}.Bind(100, 100)
-	seen := map[*SpriteFrame]bool{}
-	for h := 0.0; h < 360; h += 45 {
-		e := Entity{Facing: h}
-		seen[sp.FrameAt(&e, &v, 0)] = true
-	}
-	if len(seen) != 8 {
-		t.Fatalf("%d standing frames for 8 headings", len(seen))
-	}
-	e := Entity{Facing: 0}
-	v2 := Camera{Zoom: 20, Angle: 90}.Bind(100, 100)
-	if sp.FrameAt(&e, &v, 0) == sp.FrameAt(&e, &v2, 0) {
-		t.Fatal("turning the camera does not turn the cat")
-	}
-	e.Moving = true
-	walk := map[*SpriteFrame]bool{}
-	for i := range 2 * catWalk {
-		walk[sp.FrameAt(&e, &v, (float64(i)+0.5)/sp.Def.FPS)] = true
-	}
-	if len(walk) != catWalk {
-		t.Fatalf("%d walking frames, want %d", len(walk), catWalk)
-	}
-	// off the ground it jumps: rising, at the top, coming down
-	jump := map[*SpriteFrame]bool{}
-	for _, vz := range []float64{12, 0.5, -12} {
-		e.Air = vz
-		f := sp.FrameAt(&e, &v, 0)
-		if walk[f] || jump[f] {
-			t.Fatalf("rising at %.1f shows a walking or another jump frame", vz)
-		}
-		jump[f] = true
-	}
-}
-
 // TestCatIsVoxels: the cat is drawn as blocks in the scene, posed at each
 // moment, not as frames.
 func TestCatIsVoxels(t *testing.T) {
-	sp, err := LoadSprite(catDef(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sp := catDef()
+	sp.PPU = catPPU
 	e := Entity{Sprite: "cat", Pos: V(4, 4, 1), Moving: true}
-	a, b := RigOf(&e, sp, nil, 0), RigOf(&e, sp, nil, 0.03)
+	a, b := RigOf(&e, &sp, nil, 0), RigOf(&e, &sp, nil, 0.03)
 	if a == nil || len(a.Boxes) < 10 {
 		t.Fatal("the cat has no blocks")
 	}
@@ -443,7 +404,7 @@ func TestCatIsVoxels(t *testing.T) {
 		fr := Render(s.World, L.Bake(), s.Env, s.Camera, RenderOpts{W: 160, H: 120})
 		img := image.NewRGBA(fr.Img.Bounds())
 		copy(img.Pix, fr.Img.Pix)
-		Composite(img, fr, L, []Entity{e}, map[string]*Sprite{"cat": sp}, 0)
+		Composite(img, fr, L, []Entity{e}, map[string]*SpriteDef{"cat": &sp}, 0)
 		return img
 	}
 	x, y := draw(0), draw(30)

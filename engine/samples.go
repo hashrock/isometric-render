@@ -276,19 +276,11 @@ func roomLegacy() *Scene {
 	s.Defs = defaultDefs()
 	s.Entities = []Entity{
 		{Name: "cat", Sprite: "cat", Pos: V(6.5, 4.5, 1), Facing: 90, Silhouette: true},
-		{Name: "slime", Sprite: "slime", Pos: V(9.5, 6.5, 1)},
 	}
 	return s
 }
 
-func defaultDefs() []SpriteDef {
-	return []SpriteDef{
-		catDef(),
-		{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", PPU: 12, FPS: 6},
-		{Name: "slime", Src: "builtin:slime", Layout: "strip", FrameW: 16, FrameH: 16, PPU: 14, FPS: 5},
-		{Name: "flame", Src: "builtin:flame", Layout: "gif", PPU: 14},
-	}
-}
+func defaultDefs() []SpriteDef { return []SpriteDef{catDef()} }
 
 // TownScene is a little town: roads, houses, shops, a park.
 func TownScene() *Scene { s := townLegacy(); s.Upgrade(); return s }
@@ -350,7 +342,6 @@ func townLegacy() *Scene {
 	s.Defs = defaultDefs()
 	s.Entities = []Entity{
 		{Name: "cat", Sprite: "cat", Pos: V(18.5, 24.5, 1), Facing: 90, Silhouette: true},
-		{Name: "slime", Sprite: "slime", Pos: V(30.5, 27.0, 1)},
 	}
 	return s
 }

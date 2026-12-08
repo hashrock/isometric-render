@@ -1,5 +1,5 @@
 // Command isocli drives the isometric engine from the shell: make scenes,
-// edit blocks, lights and sprites, render PNGs and contact sheets, pick
+// edit blocks, lights and cats, render PNGs and contact sheets, pick
 // pixels and time the renderer.
 package main
 
@@ -28,11 +28,10 @@ const usage = `isocli — isometric voxel engine CLI
   set      scene.json x y z block       (block: name or index, a part turned as lantern@e; air removes)
   fill     scene.json x0 y0 z0 x1 y1 z1 block
   light    scene.json add x y z [#color intensity radius] | list | clear
-  entity   scene.json add name sprite x y [z] | list | rm name
+  entity   scene.json add name x y [z] | list | rm name   (add places a cat)
   env      scene.json preset|key=value...
   pick     scene.json px py [-w -h]   what face is under a pixel
   bench    scene.json
-  assets   -o dir                    write the built-in sprites as files
   ui       scene.json -o out.png [-w 1280 -h 800]   screenshot of the editor, headless
   parts    [scene.json] -o out.png [-only name]    every part and prefab on one sheet
   part     show [scene.json] name                 a part as text (layers of characters)
@@ -71,8 +70,6 @@ func main() {
 		err = cmdPick(args)
 	case "bench":
 		err = cmdBench(args)
-	case "assets":
-		err = cmdAssets(args)
 	case "ui":
 		err = cmdUI(args)
 	case "parts":
@@ -153,7 +150,7 @@ func cmdInfo(args []string) error {
 		return err
 	}
 	w := s.World
-	fmt.Printf("size %d×%d×%d, %d blocks, %d lights, %d sprites, %d entities\n", w.W, w.D, w.H, w.Count(), len(s.Lights), len(s.Defs), len(s.Entities))
+	fmt.Printf("size %d×%d×%d, %d blocks, %d lights, %d cats\n", w.W, w.D, w.H, w.Count(), len(s.Lights), len(s.Entities))
 	counts := map[engine.ID]int{}
 	for _, v := range w.Vox {
 		counts[v]++
@@ -187,7 +184,7 @@ func addRenderFlags(fs *flag.FlagSet) renderFlags {
 
 func quality(q string) engine.Quality { return engine.QualityNamed(q) }
 
-// renderScene bakes and renders s, with sprites, reporting timings.
+// renderScene bakes and renders s, with its cats, reporting timings.
 func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *engine.Frame, error) {
 	if *rf.env != "" {
 		s.Env = engine.EnvPreset(*rf.env)
@@ -207,16 +204,13 @@ func renderScene(s *engine.Scene, rf renderFlags, verbose bool) (*image.RGBA, *e
 	t1 := time.Now()
 	fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather, Lights: L.Sources()})
 	t2 := time.Now()
-	sprites, errs := s.Sprites()
-	for _, e := range errs {
-		fmt.Fprintln(os.Stderr, "warning:", e)
-	}
+	sprites := s.Sprites()
 	img := image.NewRGBA(fr.Img.Bounds())
 	copy(img.Pix, fr.Img.Pix)
 	engine.Composite(img, fr, L, s.Entities, sprites, *rf.t)
 	t3 := time.Now()
 	if verbose {
-		fmt.Printf("bake %v (%d faces, %d lights)  render %v  sprites %v\n", t1.Sub(t0).Round(time.Millisecond), len(lm.Faces), len(L.Lights), t2.Sub(t1).Round(time.Millisecond), t3.Sub(t2).Round(time.Millisecond))
+		fmt.Printf("bake %v (%d faces, %d lights)  render %v  cats %v\n", t1.Sub(t0).Round(time.Millisecond), len(lm.Faces), len(L.Lights), t2.Sub(t1).Round(time.Millisecond), t3.Sub(t2).Round(time.Millisecond))
 	}
 	return img, fr, nil
 }
@@ -273,7 +267,7 @@ func renderGIF(s *engine.Scene, rf renderFlags, out string, frames int, fps floa
 	L := s.Lighter(quality(*rf.q))
 	lm := L.Bake()
 	t1 := time.Now()
-	sprites, _ := s.Sprites()
+	sprites := s.Sprites()
 	imgs := engine.AnimFrames(L, lm, engine.Anim{Env: s.Env, Cam: s.Camera, Entities: s.Entities, Sprites: sprites, Frames: frames, FPS: fps,
 		Opts: engine.RenderOpts{W: *rf.w, H: *rf.h, SSAA: *rf.ssaa, Outline: *rf.ol, Time: *rf.t, Weather: s.Weather}}, nil)
 	t2 := time.Now()
@@ -460,10 +454,10 @@ func cmdEntity(args []string) error {
 		}
 		s.Entities = keep
 	case "add":
-		if len(args) < 6 {
-			return fmt.Errorf("usage: entity scene.json add name sprite x y [z]")
+		if len(args) < 5 {
+			return fmt.Errorf("usage: entity scene.json add name x y [z]")
 		}
-		p, err := floats(args[4:])
+		p, err := floats(args[3:])
 		if err != nil {
 			return err
 		}
@@ -471,7 +465,7 @@ func cmdEntity(args []string) error {
 		if len(p) > 2 {
 			z = p[2]
 		}
-		s.Entities = append(s.Entities, engine.Entity{Name: args[2], Sprite: args[3], Pos: engine.V(p[0], p[1], z), Facing: 90})
+		s.Entities = append(s.Entities, engine.Entity{Name: args[2], Sprite: s.AddCat(), Pos: engine.V(p[0], p[1], z), Facing: 90, Silhouette: true})
 	}
 	return s.Save(path)
 }
@@ -558,32 +552,13 @@ func cmdBench(args []string) error {
 			t = time.Now()
 			fr := engine.Render(L.W, lm, s.Env, s.Camera, engine.RenderOpts{W: 1280, H: 800, SSAA: ss, Outline: 0.35})
 			rt := time.Since(t)
-			sprites, _ := s.Sprites()
+			sprites := s.Sprites()
 			img := image.NewRGBA(fr.Img.Bounds())
 			t = time.Now()
 			copy(img.Pix, fr.Img.Pix)
 			engine.Composite(img, fr, L, s.Entities, sprites, 0)
 			fmt.Printf("  render 1280×800 ssaa%d %v  composite %v\n", ss, rt.Round(time.Millisecond), time.Since(t).Round(time.Microsecond))
 		}
-	}
-	return nil
-}
-
-func cmdAssets(args []string) error {
-	fs := flag.NewFlagSet("assets", flag.ExitOnError)
-	out := fs.String("o", "assets", "directory")
-	parse(fs, args)
-	os.MkdirAll(*out, 0o755)
-	for name, file := range engine.BuiltinNames {
-		b, err := engine.BuiltinAsset(name)
-		if err != nil {
-			return err
-		}
-		p := filepath.Join(*out, file)
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			return err
-		}
-		fmt.Println("wrote", p)
 	}
 	return nil
 }

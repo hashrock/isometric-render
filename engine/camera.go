@@ -4,7 +4,7 @@ import "math"
 
 // K is the screen height of a vertical world unit relative to half a tile's
 // width: the exact value for a 2:1 dimetric view (camera 30° above the
-// ground), so that sprites, blocks and light agree on proportions.
+// ground), so that the cat, blocks and light agree on proportions.
 var K = math.Sqrt(1.5)
 
 // Camera is an isometric view: it looks at Focus from Angle degrees around

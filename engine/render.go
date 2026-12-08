@@ -18,8 +18,8 @@ type RenderOpts struct {
 	Lights  []LightSource // lamps that light rain and snow (Lighter.Sources)
 }
 
-// Frame is a rendered image with the buffers that picking and sprite
-// compositing need, all at output resolution.
+// Frame is a rendered image with the buffers that picking and drawing
+// the cat need, all at output resolution.
 type Frame struct {
 	W, H            int
 	Img             *image.RGBA

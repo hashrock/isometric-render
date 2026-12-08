@@ -34,7 +34,7 @@ func noise2(x, y float64, seed int) float64 {
 }
 
 // DemoScene builds a small diorama: an island with hills, a pond, trees,
-// a cottage with a lamp, a crystal cave mouth, a hero, a slime and a fire.
+// a cottage with a lamp, a crystal cave mouth, the cat and a campfire.
 func DemoScene(size int) *Scene {
 	s := demoLegacy(size)
 	s.Upgrade()
@@ -247,25 +247,10 @@ func demoLegacy(size int) *Scene {
 		w.Set(p[0], p[1], z, BCrystal)
 	}
 	s.Camera = Camera{Focus: Vec3{c, c, 3}, Zoom: 20}
-	s.Defs = []SpriteDef{
-		catDef(),
-		{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", FPS: 6, PPU: 12},
-		{Name: "slime", Src: "builtin:slime", Layout: "strip", FrameW: 16, FPS: 5, PPU: 12},
-		{Name: "flame", Src: "builtin:flame", Layout: "gif", PPU: 12},
-	}
-	put := func(name, sp string, x, y int, facing float64, extra func(*Entity)) {
-		e := Entity{Name: name, Sprite: sp, Pos: Vec3{float64(x) + 0.5, float64(y) + 0.5, float64(w.Height(x, y))}, Facing: facing}
-		if extra != nil {
-			extra(&e)
-		}
-		s.Entities = append(s.Entities, e)
-	}
-	put("cat", "cat", hx+3, hy+8, 90, func(e *Entity) { e.Silhouette = true })
-	put("slime", "slime", hx+8, hy+9, 180, nil)
+	s.Defs = []SpriteDef{catDef()}
+	s.Entities = []Entity{{Name: "cat", Sprite: "cat", Pos: Vec3{float64(hx+3) + 0.5, float64(hy+8) + 0.5, float64(w.Height(hx+3, hy+8))}, Facing: 90, Silhouette: true}}
 	fx, fy := hx-3, hy+8
-	put("campfire", "flame", fx, fy, 0, func(e *Entity) { e.Glow = 3; f := false; e.Shadow = &f })
-	s.Lights = append(s.Lights, PointLight{Pos: Vec3{float64(fx) + 0.5, float64(fy) + 0.5, float64(w.Height(fx, fy)) + 0.6},
-		Color: "#ff9a48", Intensity: 6, Radius: 9, Size: 0.3})
+	s.put(fx, fy, w.Height(fx, fy), "campfire")
 	s.addLegacyPrefabs()
 	return s
 }

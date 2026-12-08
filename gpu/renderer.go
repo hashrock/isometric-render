@@ -22,7 +22,7 @@ var source string
 var voxelShader = shader.MustCompile(source)
 
 const (
-	maxSprites = 32
+	maxShadows = 32
 	maxRigs    = 4
 	maxRigBox  = 64
 	maxGlows   = 24
@@ -38,16 +38,14 @@ type Renderer struct {
 	hmapY             int // the atlas row where the column heights start
 	cols, lmCols, lmN int
 	size              [3]int
-	frames            map[*engine.SpriteFrame][4]float32
 	world             *engine.World
 	sources           []engine.LightSource
 	values            map[string]any
 }
 
-// Upload builds the textures of a bake: its world, lightmap and lighter,
-// and the sprites to draw. key names the bake: nothing is done for the
-// same key twice.
-func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engine.Lighter, sprites map[string]*engine.Sprite) {
+// Upload builds the textures of a bake: its world, lightmap and lighter.
+// key names the bake: nothing is done for the same key twice.
+func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engine.Lighter) {
 	if r.bake == key && key != nil {
 		return
 	}
@@ -107,43 +105,18 @@ func (r *Renderer) Upload(key any, w *engine.World, lm *engine.Lightmap, L *engi
 		}
 	}
 	r.vox, r.index, r.lm = ui.NewBitmap(vox), ui.NewBitmap(idx), ui.NewBitmap(lmi)
-	r.buildAtlas(w, sprites)
+	r.buildAtlas(w)
 	r.sources = nil
 	if L != nil {
 		r.sources = L.Sources()
 	}
 }
 
-// buildAtlas packs block textures (rows of 24×8) and sprite frames.
-func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite) {
+// buildAtlas packs block textures (rows of 24×8) and, below them, the
+// height of each column (x fastest), for weather: what rain and snow hit.
+func (r *Renderer) buildAtlas(w *engine.World) {
 	nb := min(len(w.Palette), maxBlocks)
-	// shelf-pack the frames below the block rows
-	type item struct {
-		f *engine.SpriteFrame
-	}
-	var items []*engine.SpriteFrame
-	names := make([]string, 0, len(sprites))
-	for k := range sprites {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		items = append(items, sprites[k].Frames...)
-	}
-	r.frames = map[*engine.SpriteFrame][4]float32{}
-	x, y, shelf := 0, entryRows(nb)*8+1, 0
-	place := map[*engine.SpriteFrame][2]int{}
-	for _, f := range items {
-		if x+f.W > atlasW {
-			x, y, shelf = 0, y+shelf+1, 0
-		}
-		place[f] = [2]int{x, y}
-		x += f.W + 1
-		shelf = max(shelf, f.H)
-	}
-	// below the frames, the height of each column (x fastest), for
-	// weather: what rain and snow hit
-	r.hmapY = y + shelf + 1
+	r.hmapY = entryRows(nb)*8 + 1
 	tops := engine.ColumnTops(w)
 	h := r.hmapY + (len(tops)+atlasW-1)/atlasW
 	img := image.NewRGBA(image.Rect(0, 0, atlasW, h))
@@ -211,12 +184,6 @@ func (r *Renderer) buildAtlas(w *engine.World, sprites map[string]*engine.Sprite
 			img.Pix[o+4], img.Pix[o+7] = uint8(prefix>>8), 255
 		}
 	}
-	for f, p := range place {
-		for yy := range f.H {
-			copy(img.Pix[img.PixOffset(p[0], p[1]+yy):], f.Src.Pix[yy*f.Src.Stride:yy*f.Src.Stride+f.W*4])
-		}
-		r.frames[f] = [4]float32{float32(p[0]), float32(p[1]), float32(f.W), float32(f.H)}
-	}
 	r.atlas = ui.NewBitmap(img)
 }
 
@@ -225,8 +192,8 @@ type Frame struct {
 	Cam      engine.Camera // Zoom in device pixels per half tile
 	Env      engine.Env
 	Entities []engine.Entity
-	Sprites  map[string]*engine.Sprite
-	Lighter  *engine.Lighter // lights the sprites; nil for white
+	Sprites  map[string]*engine.SpriteDef
+	Lighter  *engine.Lighter // lights the characters; nil for white
 	Time     float64
 	Weather  engine.Weather
 	Outline  float64
@@ -289,14 +256,16 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		lc[i*4], lc[i*4+1], lc[i*4+2] = float32(l.Color.X), float32(l.Color.Y), float32(l.Color.Z)
 	}
 	u["WAmbient"], u["NWLamp"], u["WLampPos"], u["WLampCol"] = vec(ws.Ambient), len(ws.Lamps), lp, lc
-	r.sprites(u, &v, f, k, S)
+	r.characters(u, &v, f, k)
 	r.glows(u, &v, k, S)
 	voxelShader.Draw(p, box, shader.Options{Uniforms: u, Images: [4]*ui.Bitmap{r.vox, r.lm, r.index, r.atlas}})
 }
 
 func vec(c engine.Vec3) []float32 { return []float32{float32(c.X), float32(c.Y), float32(c.Z)} }
 
-func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float64) {
+// characters places the voxel models of the entities, and their contact
+// shadows.
+func (r *Renderer) characters(u map[string]any, v *engine.View, f Frame, k float64) {
 	type item struct {
 		e *engine.Entity
 		d float64
@@ -307,100 +276,66 @@ func (r *Renderer) sprites(u map[string]any, v *engine.View, f Frame, k, S float
 		items = append(items, item{&f.Entities[i], d})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].d < items[j].d })
-	if len(items) > maxSprites {
-		items = items[len(items)-maxSprites:] // keep the nearest
+	if len(items) > maxShadows {
+		items = items[len(items)-maxShadows:] // keep the nearest
 	}
-	rect := make([]float32, maxSprites*4)
-	src := make([]float32, maxSprites*4)
-	a := make([]float32, maxSprites*4)
-	tint := make([]float32, maxSprites*4)
-	feet := make([]float32, maxSprites*4)
-	toward := engine.V(v.D.X, v.D.Y, 0).Norm()
-	n := 0
+	shadow := make([]float32, maxShadows*4)
+	ns := 0
 	var b0, b1, b2, b3 [maxRigBox * 4]float32
 	var rrect, ralb [maxRigs * 4]float32
 	var rlight [maxRigs * 6 * 4]float32
 	nr, nb := 0, 0
 	for _, it := range items {
 		e := it.e
-		sp := f.Sprites[e.Sprite]
-		if sp == nil {
+		d := f.Sprites[e.Sprite]
+		rg := engine.RigOf(e, d, f.Lighter, f.Time)
+		if rg == nil {
 			continue
 		}
-		voxel := false
-		if rg := engine.RigOf(e, sp, f.Lighter, f.Time); rg != nil {
-			voxel = true
-			if nr < maxRigs && nb+len(rg.Boxes) <= maxRigBox {
-				x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
-				for _, bx := range rg.Boxes {
-					j := nb * 4
-					b0[j], b0[j+1], b0[j+2], b0[j+3] = float32(bx.C.X), float32(bx.C.Y), float32(bx.C.Z), float32(nr)
-					for a, dst := range [3]*[maxRigBox * 4]float32{&b1, &b2, &b3} {
-						h := [3]float64{bx.H.X, bx.H.Y, bx.H.Z}[a]
-						dst[j], dst[j+1], dst[j+2], dst[j+3] = float32(bx.Ax[a].X), float32(bx.Ax[a].Y), float32(bx.Ax[a].Z), float32(h)
-					}
-					for _, c := range bx.Corners() {
-						x, y, _ := v.Project(c)
-						x0, y0, x1, y1 = math.Min(x0, x*k), math.Min(y0, y*k), math.Max(x1, x*k), math.Max(y1, y*k)
-					}
-					nb++
-				}
-				j := nr * 4
-				rrect[j], rrect[j+1], rrect[j+2], rrect[j+3] = float32(x0-1), float32(y0-1), float32(x1+1), float32(y1+1)
-				sil := float32(0)
-				if e.Silhouette {
-					sil = 1
-				}
-				ralb[j], ralb[j+1], ralb[j+2], ralb[j+3] = float32(rg.Alb.X), float32(rg.Alb.Y), float32(rg.Alb.Z), sil
-				for q, l := range rg.Light {
-					o := (nr*6 + q) * 4
-					rlight[o], rlight[o+1], rlight[o+2] = float32(l.X), float32(l.Y), float32(l.Z)
-				}
-				nr++
+		if e.Shadow == nil || *e.Shadow {
+			scale := e.Scale
+			if scale <= 0 {
+				scale = 1
 			}
+			i := ns * 4
+			shadow[i], shadow[i+1], shadow[i+2] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z)
+			shadow[i+3] = float32(math.Max(d.ShadowR(scale), 0.2))
+			ns++
 		}
-		fr := sp.FrameAt(e, v, f.Time)
-		at, ok := r.frames[fr]
-		if fr == nil || !ok {
+		if nr >= maxRigs || nb+len(rg.Boxes) > maxRigBox {
 			continue
 		}
-		scale := e.Scale
-		if scale <= 0 {
-			scale = 1
+		x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for _, bx := range rg.Boxes {
+			j := nb * 4
+			b0[j], b0[j+1], b0[j+2], b0[j+3] = float32(bx.C.X), float32(bx.C.Y), float32(bx.C.Z), float32(nr)
+			for a, dst := range [3]*[maxRigBox * 4]float32{&b1, &b2, &b3} {
+				h := [3]float64{bx.H.X, bx.H.Y, bx.H.Z}[a]
+				dst[j], dst[j+1], dst[j+2], dst[j+3] = float32(bx.Ax[a].X), float32(bx.Ax[a].Y), float32(bx.Ax[a].Z), float32(h)
+			}
+			for _, c := range bx.Corners() {
+				x, y, _ := v.Project(c)
+				x0, y0, x1, y1 = math.Min(x0, x*k), math.Min(y0, y*k), math.Max(x1, x*k), math.Max(y1, y*k)
+			}
+			nb++
 		}
-		px := engine.K * S / sp.Def.PPU * scale // DIPs per art pixel
-		fx, fy, fd := v.Project(e.Pos)
-		fx, fy = fx*k, fy*k
-		w, h := float64(fr.W)*px, float64(fr.H)*px
-		foot := sp.Def.FootY * px
-		i := n * 4
-		rect[i], rect[i+1], rect[i+2], rect[i+3] = float32(fx-w/2), float32(fy+foot-h), float32(w), float32(h)
-		copy(src[i:], at[:])
-		if voxel { // drawn as blocks: only its shadow is the sprite's
-			rect[i+2], rect[i+3] = 0, 0
-		}
+		j := nr * 4
+		rrect[j], rrect[j+1], rrect[j+2], rrect[j+3] = float32(x0-1), float32(y0-1), float32(x1+1), float32(y1+1)
 		sil := float32(0)
 		if e.Silhouette {
 			sil = 1
 		}
-		a[i], a[i+1], a[i+2] = float32(fd), float32(v.D.Z/(engine.K*S)), sil
-		light := engine.V(1, 1, 1)
-		if f.Lighter != nil {
-			light = f.Lighter.At(e.Pos.Add(engine.V(0, 0, 0.7)).Add(toward.Mul(0.3)), toward, true)
+		ralb[j], ralb[j+1], ralb[j+2], ralb[j+3] = float32(rg.Alb.X), float32(rg.Alb.Y), float32(rg.Alb.Z), sil
+		for q, l := range rg.Light {
+			o := (nr*6 + q) * 4
+			rlight[o], rlight[o+1], rlight[o+2] = float32(l.X), float32(l.Y), float32(l.Z)
 		}
-		light = light.Add(engine.V(e.Glow, e.Glow, e.Glow))
-		tint[i], tint[i+1], tint[i+2] = float32(light.X), float32(light.Y), float32(light.Z)
-		if e.Shadow == nil || *e.Shadow {
-			tint[i+3] = float32(math.Max(sp.Def.ShadowR(fr.W, scale), 0.2))
-		}
-		feet[i], feet[i+1], feet[i+2], feet[i+3] = float32(e.Pos.X), float32(e.Pos.Y), float32(e.Pos.Z), float32(foot)
-		n++
+		nr++
 	}
-	u["NSpr"] = n
+	u["NShadow"], u["Shadow"] = ns, shadow
 	u["NRigBox"] = nb
 	u["RigB0"], u["RigB1"], u["RigB2"], u["RigB3"] = b0[:], b1[:], b2[:], b3[:]
 	u["RigRect"], u["RigAlb"], u["RigLight"] = rrect[:], ralb[:], rlight[:]
-	u["SprRect"], u["SprSrc"], u["SprA"], u["SprTint"], u["SprFeet"] = rect, src, a, tint, feet
 }
 
 // glows adds a soft halo around the visible lights: the bloom of the CPU

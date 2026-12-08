@@ -41,7 +41,7 @@ func (e *Editor) exportSize(choice int) (int, int) {
 	return vw, vh
 }
 
-// Export renders the scene as it shows now (camera, light, sprites) to a
+// Export renders the scene as it shows now (camera, light, cats) to a
 // PNG at path, at a size and quality choice, in the background, with its
 // progress in the toolbar.
 func (e *Editor) Export(path string, size, quality int) { e.export(path, size, quality, 0) }
@@ -64,7 +64,7 @@ func (e *Editor) export(path string, size, quality int, secs float64) {
 	env := e.Scene.Env
 	lights := append([]engine.PointLight(nil), e.Scene.Lights...)
 	ents := append([]engine.Entity(nil), e.Scene.Entities...)
-	sprites, _ := e.Scene.Sprites()
+	sprites := e.Scene.Sprites()
 	outline, now, weather := e.outline.Peek(), e.now, e.Scene.Weather
 	// the look as the viewport shows it: its DIPs, in the picture's pixels
 	look, lookScale := e.Scene.Look, float64(w)/float64(max(e.viewRect.W, 64))
@@ -183,7 +183,7 @@ func (e *Editor) exportButton() {
 				ui.Segmented(e.expLen, "1 s", "2 s", "4 s").Label("GIF length").Style(s.Width(s.Fill))
 				ui.Text(func() string {
 					n := int(math.Round(gifLengths[e.expLen.Get()] * gifFPS))
-					return fmt.Sprintf("%d frames, looping: animated parts, weather and sprites move", n)
+					return fmt.Sprintf("%d frames, looping: animated parts, weather and cats move", n)
 				}).Style(small)
 			})
 			ui.PrimaryButton(func() string { return "Export " + exportFormats[e.expFmt.Get()] + "…" }).Label("Export file").Style(s.Width(s.Fill)).OnClick(func() {

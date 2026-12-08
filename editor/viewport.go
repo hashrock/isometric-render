@@ -315,11 +315,11 @@ func (e *Editor) begin(button int, space bool, px, py float32) {
 			e.addLight(h.point.Add(engine.V(0, 0, 0.8*engine.Scale)))
 		}
 		d.active = false
-	case ToolSprite:
+	case ToolCat:
 		if remove {
 			e.removeEntityNear(h.point, 1.2)
 		} else {
-			e.addEntity(h.point)
+			e.addCat(h.point)
 		}
 		d.active = false
 	case ToolPen, ToolErase:
@@ -412,10 +412,10 @@ func (e *Editor) end() {
 // ----- play mode -----
 
 func (e *Editor) hero() *engine.Entity {
-	sp, _ := e.Scene.Sprites()
+	sp := e.Scene.Sprites()
 	for i := range e.Scene.Entities {
 		en := &e.Scene.Entities[i]
-		if s := sp[en.Sprite]; s != nil && s.Def.Character() {
+		if sp[en.Sprite] != nil {
 			return en
 		}
 	}
@@ -432,7 +432,7 @@ func (e *Editor) togglePlay() {
 	}
 	h := e.hero()
 	if h == nil {
-		e.toast("Place a character (RPG Maker style sheet) to play")
+		e.toast("Place a cat (P) to play")
 		return
 	}
 	e.drag = dragState{}
@@ -571,8 +571,8 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 			p.Text(ui.ShapeText("Baking light…", s.FontSize(14), 0), r.X+20, r.Y+20, s.RGB(80, 80, 90))
 			return
 		}
-		sp, _ := e.Scene.Sprites()
-		e.gpu.Upload(gpuKey{b, e.spriteGen}, b.world, b.lm, b.lighter, sp)
+		sp := e.Scene.Sprites()
+		e.gpu.Upload(b, b.world, b.lm, b.lighter)
 		p.Clip(r, 0, func() {
 			for range perfRepeat {
 				e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
@@ -605,9 +605,9 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 	e.drawHUD(p, r)
 }
 
-// composite draws the sprites over the frame into the bitmap.
+// composite draws the characters over the frame into the bitmap.
 func (e *Editor) composite(f *renderResult) {
-	sp, _ := e.Scene.Sprites()
+	sp := e.Scene.Sprites()
 	key := fmt.Sprintf("%p %d", f, int(e.now*24))
 	for _, en := range e.Scene.Entities {
 		key += fmt.Sprintf("|%.3f,%.3f,%.3f,%.0f,%v,%.0f", en.Pos.X, en.Pos.Y, en.Pos.Z, en.Facing, en.Moving, en.Air)
@@ -699,7 +699,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 			line(p, x0, y0, x1, y1, 1, gc)
 		}
 	}
-	// lights and sprites as gizmos for their tools
+	// lights and cats as gizmos for their tools
 	if tool == ToolLight {
 		for _, l := range e.Scene.Lights {
 			x, y := e.toDIP(&v, l.Pos)
@@ -711,7 +711,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 			line(p, x, y+7, gx, gy, 1, s.RGBA(255, 255, 255, 0.6))
 		}
 	}
-	if tool == ToolSprite {
+	if tool == ToolCat {
 		for _, en := range e.Scene.Entities {
 			x, y := e.toDIP(&v, en.Pos)
 			var c ui.Path
@@ -784,7 +784,7 @@ func (e *Editor) drawOverlay(p *ui.Painter, r ui.Rect) {
 		if h.hasFace {
 			e.faceOutline(p, &v, h.face, s.RGBA(255, 230, 120, 0.2), s.RGB(255, 230, 120))
 		}
-	case ToolLight, ToolSprite:
+	case ToolLight, ToolCat:
 		x, y := e.toDIP(&v, h.point)
 		var c ui.Path
 		c.Circle(x, y, 6)
@@ -927,7 +927,7 @@ func (e *Editor) updateStatus() {
 	if e.usingGPU {
 		render = "GPU render"
 	}
-	st += fmt.Sprintf("%d blocks  ·  %d lights  ·  %d sprites  ·  bake %dms (%s)  ·  %s", e.Scene.World.Count(), len(e.Scene.Lights), len(e.Scene.Entities), e.bakeMs.Load(), q, render)
+	st += fmt.Sprintf("%d blocks  ·  %d lights  ·  %d cats  ·  bake %dms (%s)  ·  %s", e.Scene.World.Count(), len(e.Scene.Lights), len(e.Scene.Entities), e.bakeMs.Load(), q, render)
 	if st != e.lastStat {
 		e.lastStat = st
 		if e.ctx != nil && !e.Sync {

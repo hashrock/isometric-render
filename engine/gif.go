@@ -10,13 +10,13 @@ import (
 )
 
 // Anim is what an animation export needs besides the bake: the view, the
-// sprites and the frames' times.
+// characters and the frames' times.
 type Anim struct {
 	Env      Env
 	Cam      Camera
 	Opts     RenderOpts // size, supersampling, outline, weather; Time is the start
 	Entities []Entity
-	Sprites  map[string]*Sprite
+	Sprites  map[string]*SpriteDef
 	Frames   int
 	FPS      float64
 }

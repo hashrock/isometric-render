@@ -27,8 +27,8 @@ func save(name string, img image.Image) {
 // running it as the GPU would, w×h at scale 1.
 func shade(sc *engine.Scene, lm *engine.Lightmap, L *engine.Lighter, w, h int) *image.RGBA {
 	var r Renderer
-	sp, _ := sc.Sprites()
-	r.Upload(lm, sc.World, lm, L, sp)
+	sp := sc.Sprites()
+	r.Upload(lm, sc.World, lm, L)
 	return ui.Render(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
 			r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Entities: sc.Entities, Sprites: sp, Lighter: L})
@@ -48,8 +48,7 @@ func TestMatchesCPU(t *testing.T) {
 		lm := L.Bake()
 		fr := engine.Render(sc.World, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1})
 		cpu := fr.Img
-		sp, _ := sc.Sprites()
-		engine.Composite(cpu, fr, L, sc.Entities, sp, 0)
+		engine.Composite(cpu, fr, L, sc.Entities, sc.Sprites(), 0)
 		got := shade(sc, lm, L, w, h)
 		if got.Bounds().Dx() != w {
 			t.Fatalf("shader image %v", got.Bounds())
@@ -85,16 +84,15 @@ func itoa(f float64) string {
 func TestContactShadow(t *testing.T) {
 	sc := engine.NewScene(8, 8, 4)
 	sc.World.Fill(0, 0, 0, 7, 7, 0, engine.BWhite)
-	sc.Defs = []engine.SpriteDef{{Name: "hero", Src: "builtin:hero", Layout: "rpgmaker", PPU: 12}}
-	sc.Entities = []engine.Entity{{Name: "h", Sprite: "hero", Pos: engine.V(4.5, 4.5, 1), Facing: 90}}
+	sc.Entities = []engine.Entity{{Name: "c", Sprite: sc.AddCat(), Pos: engine.V(4.5, 4.5, 1), Facing: 90}}
 	sc.Camera = engine.Camera{Focus: engine.V(4, 4, 1), Zoom: 30}
 	L := sc.Lighter(engine.QualityDraft)
 	lm := L.Bake()
 	img := shade(sc, lm, L, 160, 120)
 	save("shadow", img)
 	v := sc.Camera.Bind(160, 120)
-	// beside the feet, toward the viewer (in front of the sprite)
-	x, y, _ := v.Project(engine.V(4.58, 4.58, 1))
+	// beside the feet, toward the viewer (in front of the cat)
+	x, y, _ := v.Project(engine.V(4.8, 4.8, 1))
 	near := img.RGBAAt(int(x), int(y))
 	x, y, _ = v.Project(engine.V(5.7, 4.5, 1))
 	far := img.RGBAAt(int(x), int(y))
@@ -134,8 +132,8 @@ func TestPartsMatchCPU(t *testing.T) {
 
 func shadeWorld(sc *engine.Scene, world *engine.World, lm *engine.Lightmap, L *engine.Lighter, w, h int) *image.RGBA {
 	var r Renderer
-	sp, _ := sc.Sprites()
-	r.Upload(lm, world, lm, L, sp)
+	sp := sc.Sprites()
+	r.Upload(lm, world, lm, L)
 	return ui.Render(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
 			r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Sprites: sp, Lighter: L})
@@ -159,7 +157,7 @@ func TestAnimatedParts(t *testing.T) {
 	for i, tm := range []float64{0, 0.13, 0.26} {
 		fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1, Time: tm})
 		var r Renderer
-		r.Upload(lm, L.W, lm, L, nil)
+		r.Upload(lm, L.W, lm, L)
 		got := ui.Render(func() {
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
 				r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Lighter: L, Time: tm})
@@ -197,7 +195,7 @@ func TestWeather(t *testing.T) {
 		wt := engine.Weather{Kind: kind, Amount: 0.8}
 		fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1, Time: 1.3, Weather: wt})
 		var r Renderer
-		r.Upload(lm, L.W, lm, L, nil)
+		r.Upload(lm, L.W, lm, L)
 		got := ui.Render(func() {
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, box ui.Rect) {
 				r.Draw(p, box, Frame{Cam: sc.Camera, Env: sc.Env, Lighter: L, Time: 1.3, Weather: wt})
@@ -223,15 +221,14 @@ func TestWeather(t *testing.T) {
 	}
 }
 
-// TestCatMatchesCPU: the voxel cat, its feet above its frame's bottom and
-// a wall hiding part of it, looks the same from the shader and the CPU.
+// TestCatMatchesCPU: the voxel cat, a wall hiding part of it, looks the
+// same from the shader and the CPU.
 func TestCatMatchesCPU(t *testing.T) {
 	sc := engine.NewScene(12, 12, 6)
 	sc.World.Fill(0, 0, 0, 11, 11, 0, engine.BWhite)
 	sc.World.Fill(7, 4, 1, 7, 8, 2, engine.BBrick) // a low wall before it
 	sc.Env.Bloom = 0
-	sc.Defs = []engine.SpriteDef{{Name: "cat", Src: "builtin:cat", Layout: "dir8", PPU: 24, FPS: 8, FootY: 20}}
-	sc.Entities = []engine.Entity{{Name: "c", Sprite: "cat", Pos: engine.V(5.5, 6.5, 1), Facing: 120}}
+	sc.Entities = []engine.Entity{{Name: "c", Sprite: sc.AddCat(), Pos: engine.V(5.5, 6.5, 1), Facing: 120}}
 	sc.Camera = engine.Camera{Focus: engine.V(6, 6, 1.5), Zoom: 30}
 	L := sc.Lighter(engine.QualityDraft)
 	lm := L.Bake()
@@ -239,8 +236,7 @@ func TestCatMatchesCPU(t *testing.T) {
 	fr := engine.Render(L.W, lm, sc.Env, sc.Camera, engine.RenderOpts{W: w, H: h, SSAA: 1})
 	cpu := image.NewRGBA(fr.Img.Bounds())
 	copy(cpu.Pix, fr.Img.Pix)
-	sp, _ := sc.Sprites()
-	engine.Composite(cpu, fr, L, sc.Entities, sp, 0)
+	engine.Composite(cpu, fr, L, sc.Entities, sc.Sprites(), 0)
 	got := shade(sc, lm, L, w, h)
 	save("cat-cpu", cpu)
 	save("cat-gpu", got)

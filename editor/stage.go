@@ -100,10 +100,10 @@ func stageFloor(w, d, h int, pal []engine.BlockType) *engine.World {
 	return wd
 }
 
-// stageScene is a scene of world w with main's light, look, sprites and
+// stageScene is a scene of world w with main's light, look, characters and
 // copies of its prefabs, so that Discard leaves them as they were.
 func stageScene(main *engine.Scene, w *engine.World) *engine.Scene {
-	sc := &engine.Scene{World: w, Env: main.Env, Defs: main.Defs, Dir: main.Dir, Look: main.Look}
+	sc := &engine.Scene{World: w, Env: main.Env, Defs: main.Defs, Look: main.Look}
 	for _, q := range main.Prefabs {
 		c := *q
 		c.Vox = append(engine.Cells(nil), q.Vox...)
@@ -273,8 +273,6 @@ func (e *Editor) swapScene(sc *engine.Scene) {
 	e.mu.Unlock()
 	e.frame = nil
 	e.frameRes.Store(nil)
-	sc.Sprites()
-	e.spriteGen++
 	e.iconsChanged()
 	e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	e.changed()

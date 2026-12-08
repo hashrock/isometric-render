@@ -277,7 +277,7 @@ func (c *converted) expand(vox []ID, w, d, h int) []ID {
 }
 
 // Upgrade brings a scene of the old scale (blocks twice as large) to the
-// new one: the grid doubles, parts become pieces, and lights, sprites,
+// new one: the grid doubles, parts become pieces, and lights,
 // characters and the camera scale with it.
 func (s *Scene) Upgrade() {
 	w := s.World
@@ -323,13 +323,8 @@ func (s *Scene) Upgrade() {
 		s.Entities[i].Pos = s.Entities[i].Pos.Mul(Scale)
 	}
 	for i := range s.Defs {
-		if s.Defs[i].PPU > 0 {
-			s.Defs[i].PPU /= Scale
-		} else {
-			s.Defs[i].PPU = 16.0 / Scale
-		}
+		s.Defs[i].PPU /= Scale // 0 stays the cat's own size
 	}
-	s.sprites = nil
 	s.Camera.Focus = s.Camera.Focus.Mul(Scale)
 	s.Camera.Zoom /= Scale
 }

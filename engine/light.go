@@ -337,8 +337,7 @@ func NewLighter(w *World, env Env, lights []PointLight, q Quality) *Lighter {
 var noSkip = [3]int{-1, -1, -1}
 
 // At returns the irradiance (linear RGB) at p for a surface of normal n.
-// sprite softens the normal response for flat billboards.
-func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
+func (L *Lighter) At(p, n Vec3) Vec3 {
 	w := L.W
 	var acc Vec3
 	// sky and bounce, cosine-weighted
@@ -378,9 +377,6 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 	}
 	// sun with a soft penumbra
 	ndl := n.Dot(L.sun)
-	if sprite {
-		ndl = 0.6 + 0.4*max(ndl, 0)
-	}
 	if ndl > 0 && L.Env.SunIntensity > 0 {
 		vis := 0
 		for _, sd := range L.sunDirs {
@@ -400,9 +396,6 @@ func (L *Lighter) At(p, n Vec3, sprite bool) Vec3 {
 		}
 		l := toL.Mul(1 / d)
 		nl := n.Dot(l)
-		if sprite {
-			nl = 0.7 + 0.3*nl
-		}
 		nl = (nl + 0.15) / 1.15
 		if nl <= 0 {
 			continue
@@ -569,7 +562,7 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 						var c [4]Vec3
 						for q := range 4 {
 							p := fr.Point(0.03+0.94*float64(q&1), 0.03+0.94*float64(q>>1)).Add(nrm.Mul(off))
-							c[q] = L.At(p, nrm, false)
+							c[q] = L.At(p, nrm)
 						}
 						for j := range s {
 							for i := range s {
@@ -584,7 +577,7 @@ func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
 							u := 0.03 + 0.94*float64(i)/float64(lm.N)
 							v := 0.03 + 0.94*float64(j)/float64(lm.N)
 							p := fr.Point(u, v).Add(nrm.Mul(off))
-							out[j*s+i] = L.At(p, nrm, false)
+							out[j*s+i] = L.At(p, nrm)
 						}
 					}
 				}

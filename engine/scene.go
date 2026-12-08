@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
-// Scene is everything a file holds: blocks, lights, sprites and the view.
+// Scene is everything a file holds: blocks, lights, characters and the view.
 type Scene struct {
 	World     *World
 	Lights    []PointLight
@@ -20,10 +19,8 @@ type Scene struct {
 	Instances []Instance
 	Weather   Weather
 	Look      Look
-	Dir       string // where relative asset paths start
 
-	sprites map[string]*Sprite
-	crowns  []crown // leaves to grow when upgraded (samples in the old scale)
+	crowns []crown // leaves to grow when upgraded (samples in the old scale)
 }
 
 type sceneFile struct {
@@ -122,41 +119,43 @@ func Load(path string) (*Scene, error) {
 		PrepPalette(pal)
 	}
 	s := &Scene{World: &World{W: f.Size[0], D: f.Size[1], H: f.Size[2], Vox: vox, Palette: pal},
-		Lights: f.Lights, Env: f.Env, Camera: f.Camera, Defs: f.Sprites, Entities: f.Entities,
+		Lights: f.Lights, Env: f.Env, Camera: f.Camera,
 		Prefabs: f.Prefabs, Instances: f.Instances, Weather: f.Weather}
+	s.Defs, s.Entities = keepCats(f.Sprites, f.Entities)
 	if f.Look != nil {
 		s.Look = *f.Look
 	}
 	if legacy {
 		s.Upgrade() // blocks were twice as large
 	}
-	s.Dir, _ = filepath.Abs(filepath.Dir(path))
 	return s, nil
 }
 
-// Sprites loads (once) and returns the scene's sprite assets by name.
-// Assets that fail to load are reported and skipped.
-func (s *Scene) Sprites() (map[string]*Sprite, []error) {
-	if s.sprites == nil {
-		s.sprites = map[string]*Sprite{}
-	}
-	var errs []error
-	for _, d := range s.Defs {
-		if _, ok := s.sprites[d.Name]; ok {
-			continue
+// Sprites returns the scene's characters' defs by name: the voxel
+// models among Defs.
+func (s *Scene) Sprites() map[string]*SpriteDef {
+	m := map[string]*SpriteDef{}
+	for i := range s.Defs {
+		if d := &s.Defs[i]; d.Voxel == "cat" {
+			m[d.Name] = d
 		}
-		sp, err := LoadSprite(d, s.Dir)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		s.sprites[d.Name] = sp
 	}
-	return s.sprites, errs
+	return m
 }
 
-// ReloadSprites forgets loaded assets.
-func (s *Scene) ReloadSprites() { s.sprites = nil }
+// AddCat adds the cat's def to the scene unless there is one, and returns
+// its name.
+func (s *Scene) AddCat() string {
+	for _, d := range s.Defs {
+		if d.Voxel == "cat" {
+			return d.Name
+		}
+	}
+	d := catDef()
+	d.PPU = catPPU
+	s.Defs = append(s.Defs, d)
+	return d.Name
+}
 
 // Lighter prepares the scene's lighting at quality q.
 // The lighter's world is the built one (instances stamped).

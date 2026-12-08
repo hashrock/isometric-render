@@ -1,6 +1,6 @@
 // Package editor is the MyGo desktop editor of isometric scenes: a
 // viewport with Minecraft-style placing and RPG-Maker-style painting, a
-// block palette, lights, sprites, a play mode, and undo.
+// block palette, lights, the cat, a play mode, and undo.
 package editor
 
 import (
@@ -27,16 +27,16 @@ var debug = os.Getenv("ISO_DEBUG") != ""
 type Tool int
 
 const (
-	ToolPen    Tool = iota // place (left) / remove (right), drag to paint
-	ToolRect               // drag a box, fill on release
-	ToolErase              // remove, drag to dig
-	ToolPick               // take the block under the cursor
-	ToolLight              // place / remove point lights
-	ToolSprite             // place / remove sprites
-	ToolPaint              // replace the surface's blocks (left), take one (right)
+	ToolPen   Tool = iota // place (left) / remove (right), drag to paint
+	ToolRect              // drag a box, fill on release
+	ToolErase             // remove, drag to dig
+	ToolPick              // take the block under the cursor
+	ToolLight             // place / remove point lights
+	ToolCat               // place / remove the cat
+	ToolPaint             // replace the surface's blocks (left), take one (right)
 )
 
-var toolNames = []string{"Pen", "Rect", "Erase", "Pick", "Light", "Sprite", "Paint"}
+var toolNames = []string{"Pen", "Rect", "Erase", "Pick", "Light", "Cat", "Paint"}
 var toolKeys = []string{"B", "F", "X", "I", "L", "P", "V"}
 
 // Editor is the whole editing state.
@@ -72,10 +72,9 @@ type Editor struct {
 	look       *ui.Signal[int]     // index in engine.LookNames
 	lookAmt    *ui.Signal[float64] // how strongly
 
-	gpu       gpu.Renderer
-	gpuOn     *ui.Signal[bool]
-	usingGPU  bool
-	spriteGen int
+	gpu      gpu.Renderer
+	gpuOn    *ui.Signal[bool]
+	usingGPU bool
 
 	// UI state, in signals the panels show.
 	tool       *ui.Signal[Tool]
@@ -86,7 +85,6 @@ type Editor struct {
 	envName    *ui.Signal[string]
 	playing    *ui.Signal[bool]
 	status     *ui.Signal[string]
-	spriteSel  *ui.Signal[string]
 	lightCol   *ui.Signal[string]
 	lightInt   *ui.Signal[float64]
 	sunAz      *ui.Signal[float64]
@@ -154,11 +152,6 @@ type bakeResult struct {
 	high    bool
 }
 
-type gpuKey struct {
-	b   *bakeResult
-	gen int
-}
-
 type renderKey struct {
 	gen     int
 	high    bool
@@ -223,10 +216,6 @@ func New(s *engine.Scene, path string) *Editor {
 	e.envName = ui.NewSignal("custom")
 	e.playing = ui.NewSignal(false)
 	e.status = ui.NewSignal("")
-	e.spriteSel = ui.NewSignal("")
-	if len(s.Defs) > 0 {
-		e.spriteSel.Set(s.Defs[0].Name)
-	}
 	e.lightCol = ui.NewSignal("#ffb15c")
 	e.lightInt = ui.NewSignal(5.0)
 	e.sunAz = ui.NewSignal(s.Env.SunAzimuth)
@@ -257,7 +246,6 @@ func New(s *engine.Scene, path string) *Editor {
 		s.Camera.Zoom = 20
 	}
 	e.angleTo, e.zoomTo, e.focusTo = s.Camera.Angle, s.Camera.Zoom, s.Camera.Focus
-	e.Scene.Sprites()
 	e.changed()
 	e.dirtyName.Set(false)
 	return e
@@ -522,24 +510,17 @@ func (e *Editor) removeLightNear(p engine.Vec3, r float64) bool {
 	return true
 }
 
-func (e *Editor) addEntity(p engine.Vec3) {
-	name := e.spriteSel.Peek()
-	if name == "" {
-		e.toast("No sprite selected: import one in the right panel")
-		return
-	}
+// addCat places a black cat with its feet at p.
+func (e *Editor) addCat(p engine.Vec3) {
 	e.checkpoint()
+	name := e.Scene.AddCat()
 	n := 1
 	for _, en := range e.Scene.Entities {
 		if strings.HasPrefix(en.Name, name) {
 			n++
 		}
 	}
-	en := engine.Entity{Name: fmt.Sprintf("%s%d", name, n), Sprite: name, Pos: p, Facing: 90}
-	if sp, _ := e.Scene.Sprites(); sp[name] != nil && sp[name].Def.Character() {
-		en.Silhouette = true
-	}
-	e.Scene.Entities = append(e.Scene.Entities, en)
+	e.Scene.Entities = append(e.Scene.Entities, engine.Entity{Name: fmt.Sprintf("%s%d", name, n), Sprite: name, Pos: p, Facing: 90, Silhouette: true})
 	e.dirtyName.Set(true)
 }
 
@@ -567,56 +548,6 @@ func (e *Editor) SetEnv(name string) {
 	e.sunEl.Set(e.Scene.Env.SunElevation)
 	e.exposure.Set(e.Scene.Env.Exposure)
 	e.changed()
-}
-
-// ImportSprite adds a sprite asset from a file and selects it.
-func (e *Editor) ImportSprite(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	def := engine.SpriteDef{Name: name, Src: path, PPU: 16}
-	if strings.HasPrefix(string(data), "GIF8") {
-		def.Layout = "gif"
-	} else {
-		cfg, _, err := image.DecodeConfig(strings.NewReader(string(data)))
-		if err != nil {
-			return err
-		}
-		switch {
-		case cfg.Width*4 == cfg.Height*3: // 3×4 frames of a square-ish cell
-			def.Layout = "rpgmaker"
-			def.FPS = 6
-			def.PPU = float64(cfg.Height/4) * 0.8 / engine.Scale
-		default:
-			def.Layout = "strip"
-			def.FrameW = cfg.Height
-			def.FPS = 6
-			def.PPU = float64(cfg.Height) * 0.8 / engine.Scale
-		}
-	}
-	if e.Path != "" {
-		if rel, err := filepath.Rel(filepath.Dir(e.Path), path); err == nil && !strings.HasPrefix(rel, "..") {
-			def.Src = rel
-		}
-	}
-	for i, d := range e.Scene.Defs {
-		if d.Name == name {
-			e.Scene.Defs = append(e.Scene.Defs[:i], e.Scene.Defs[i+1:]...)
-			break
-		}
-	}
-	e.Scene.Defs = append(e.Scene.Defs, def)
-	e.Scene.ReloadSprites()
-	e.spriteGen++
-	if _, errs := e.Scene.Sprites(); len(errs) > 0 {
-		return errs[0]
-	}
-	e.spriteSel.Set(name)
-	e.tool.Set(ToolSprite)
-	e.toast("Imported " + name + " (" + def.Layout + ")")
-	return nil
 }
 
 func (e *Editor) toast(msg string) {
