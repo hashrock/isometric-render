@@ -68,7 +68,7 @@ func (e *Editor) EditPrefab(name string) {
 			}
 		}
 	}
-	sc := &engine.Scene{World: w, Env: main.Env, Defs: main.Defs, Dir: main.Dir}
+	sc := &engine.Scene{World: w, Env: main.Env, Defs: main.Defs, Dir: main.Dir, Look: main.Look}
 	for _, q := range main.Prefabs {
 		c := *q
 		c.Vox = append(engine.Cells(nil), q.Vox...)
@@ -133,6 +133,7 @@ func (e *Editor) LeaveStage(keep bool) {
 			}
 		}
 	}
+	main.Look = sc.Look // the look is the editor's, whichever scene shows
 	e.stage = nil
 	e.stageName.Set("")
 	e.undo, e.redo = st.undo, st.redo

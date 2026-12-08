@@ -216,6 +216,15 @@ func (e *Editor) bindSettings() {
 			e.wake()
 		}
 	})
+	ui.Watch(func() engine.Look {
+		return engine.Look{Name: engine.LookNames[e.look.Get()], Amount: e.lookAmt.Get()}
+	}, func(v, prev engine.Look) {
+		if v != e.Scene.Look {
+			e.Scene.Look = v
+			e.dirtyName.Set(true)
+			e.wake()
+		}
+	})
 	env := func(sig *ui.Signal[float64], f func() *float64) {
 		ui.Watch(func() float64 { return sig.Get() }, func(v, prev float64) {
 			if p := f(); v != prev && *p != v {
@@ -248,6 +257,13 @@ func (e *Editor) rightPanel() {
 		})
 		section("cloud-rain", "WEATHER", func() {
 			tiles([]tileItem{{"sun-dim", "Clear"}, {"cloud-rain", "Rain"}, {"snowflake", "Snow"}}, e.weather.Get, e.weather.Set)
+		})
+		section("aperture", "LOOK", func() {
+			tiles([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"toy-brick", "Mini"}, {"clapperboard", "Cinema"}},
+				e.look.Get, e.look.Set)
+			ui.Show(func() bool { return e.look.Get() != 0 }, func() {
+				sliderRow("blend", "Strength", e.lookAmt, 0, 1, "%.2f")
+			})
 		})
 		section("lightbulb", "LIGHT TOOL  (L)", func() {
 			e.lampPad()
@@ -428,6 +444,8 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.stamp.Set("")
 	e.rot.Set(0)
 	e.weather.Set(int(sc.Weather.Code()))
+	e.look.Set(max(0, slices.Index(engine.LookNames, sc.Look.Name)))
+	e.lookAmt.Set(lookAmount(sc.Look))
 	e.iconsChanged()
 	e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	if sc.Camera.Zoom <= 0 {
@@ -589,4 +607,13 @@ func (e *Editor) palette() {
 			ui.Text("Double-click a prefab to edit it alone.").Style(small)
 		}
 	})
+}
+
+// lookAmount is how strongly look l is shown in the panel: full for a
+// scene with none yet.
+func lookAmount(l engine.Look) float64 {
+	if l.Name == "" {
+		return 1
+	}
+	return l.Amount
 }

@@ -578,6 +578,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 				e.gpu.Draw(p, r, gpu.Frame{Cam: e.Scene.Camera, Env: b.env, Entities: e.Scene.Entities, Sprites: sp,
 					Lighter: b.lighter, Time: e.now, Outline: e.outline.Peek(), Weather: e.Scene.Weather})
 			}
+			gpu.DrawLook(p, r, e.Scene.Look, e.now)
 			e.drawOverlay(p, r)
 		})
 		e.drawHUD(p, r)
@@ -598,6 +599,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 	dst := ui.Rect{X: r.X + float32(x0), Y: r.Y + float32(y0), W: float32(float64(f.frame.W) * k / sc), H: float32(float64(f.frame.H) * k / sc)}
 	p.Clip(r, 0, func() {
 		p.Image(e.bmp, dst, ui.FillBox)
+		gpu.DrawLook(p, r, e.Scene.Look, e.now)
 		e.drawOverlay(p, r)
 	})
 	e.drawHUD(p, r)

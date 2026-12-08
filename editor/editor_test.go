@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"image"
 	"image/gif"
 	"image/png"
 	"math"
@@ -722,4 +723,54 @@ func slicesEqual(a, b engine.Cells) bool {
 		}
 	}
 	return true
+}
+
+// TestLookPanel: a look chosen in the panel reaches the scene, is saved
+// with it, and is in the exported picture.
+func TestLookPanel(t *testing.T) {
+	r := newRig(t, flat())
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.png")
+	r.e.Export(plain, 1, 0)
+	if err := r.tt.Click("Cinema"); err != nil {
+		t.Fatal(err)
+	}
+	r.steps(3)
+	if r.e.Scene.Look != (engine.Look{Name: "cinema", Amount: 1}) {
+		t.Fatalf("look is %+v after clicking Cinema", r.e.Scene.Look)
+	}
+	r.shot("look-cinema")
+	sp := filepath.Join(dir, "scene.json")
+	if err := r.e.Scene.Save(sp); err != nil {
+		t.Fatal(err)
+	}
+	back, err := engine.Load(sp)
+	if err != nil || back.Look != r.e.Scene.Look {
+		t.Fatalf("the look did not survive saving: %+v, %v", back.Look, err)
+	}
+	styled := filepath.Join(dir, "styled.png")
+	r.e.Export(styled, 1, 0)
+	read := func(p string) image.Image {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		img, err := png.Decode(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	a, c := read(plain), read(styled)
+	if a.Bounds() != c.Bounds() {
+		t.Fatalf("the look changed the size: %v, %v", a.Bounds(), c.Bounds())
+	}
+	// cinema's black bars: the top row is black
+	if r0, g0, b0, _ := c.At(c.Bounds().Dx()/2, 1).RGBA(); r0+g0+b0 > 0x300 {
+		t.Fatal("no black bar at the top of the exported picture")
+	}
+	if r0, _, _, _ := a.At(a.Bounds().Dx()/2, 1).RGBA(); r0 < 0x1000 {
+		t.Fatal("the plain picture is black at the top")
+	}
 }

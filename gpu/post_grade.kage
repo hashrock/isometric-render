@@ -1,0 +1,52 @@
+package main
+
+// The look's treatment of the picture, as engine.LookParams says: fringes
+// toward the edges, colors, a darkening toward the corners, a light
+// leaking in, grain, and black bars.
+
+var Time float
+var Grade vec4      // saturation, contrast, fade, warmth
+var FadeColor vec3
+var Shadows vec3
+var Highlights vec3
+var Lens vec4       // vignette, grain, aberration (DIPs), letterbox
+var Leak vec4       // color, strength
+
+func hash(p vec2) float {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453)
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	size := rectSize()
+	uv := pos / size
+	ctr := uv - 0.5
+	// fringes: red and blue drawn a little apart, more toward the edges
+	off := ctr * 2 * length(ctr) * Lens.z
+	c := vec3(backdropSample(pos+off).r, backdropSample(pos).g, backdropSample(pos-off).b)
+	l := dot(c, vec3(0.3, 0.59, 0.11))
+	c = mix(vec3(l), c, Grade.x)
+	c = (c-0.5)*Grade.y + 0.5
+	c = clamp(c, 0, 1)
+	l = dot(c, vec3(0.3, 0.59, 0.11))
+	c += Shadows*(1-l)*(1-l) + Highlights*l*l
+	w := Grade.w
+	c *= vec3(1+0.08*w, 1+0.02*w, 1-0.1*w)
+	// blacks lifted toward the fade's color
+	c = c*(1-Grade.z) + (FadeColor+0.3)*Grade.z
+	// darker toward the corners
+	q := ctr * vec2(size.x/size.y, 1)
+	c *= 1 - Lens.x*smoothstep(0.35, 1.0, length(q)*1.25)
+	// a light leaking in at the top right, slowly wandering
+	lp := vec2(0.95+0.04*sin(Time*0.31), 0.05+0.05*cos(Time*0.23))
+	lk := exp(-dot((uv-lp)*vec2(size.x/size.y, 1), (uv-lp)*vec2(size.x/size.y, 1))*3) * Leak.w * (0.85 + 0.15*sin(Time*0.7))
+	c = 1 - (1-c)*(1-Leak.rgb*lk)
+	// grain, stronger in the middle tones, new each film frame
+	n := hash(floor(dst.xy)+fract(floor(Time*24)*vec2(0.1731, 0.3713))*100) - 0.5
+	c += n * Lens.y * (0.6 + 0.4*(1-abs(l*2-1)))
+	// black bars
+	bar := Lens.w
+	if uv.y < bar || uv.y > 1-bar {
+		c = vec3(0)
+	}
+	return vec4(clamp(c, 0, 1), 1)
+}

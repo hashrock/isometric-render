@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +69,8 @@ type Editor struct {
 	expLen     *ui.Signal[int]     // GIF length choice
 	exporting  *ui.Signal[float64] // progress 0..1, -1 when idle
 	weather    *ui.Signal[int]     // 0 clear, 1 rain, 2 snow
+	look       *ui.Signal[int]     // index in engine.LookNames
+	lookAmt    *ui.Signal[float64] // how strongly
 
 	gpu       gpu.Renderer
 	gpuOn     *ui.Signal[bool]
@@ -244,7 +247,9 @@ func New(s *engine.Scene, path string) *Editor {
 	e.expFmt = ui.NewSignal(0)
 	e.expLen = ui.NewSignal(1)
 	e.exporting = ui.NewSignal(-1.0)
-	e.weather = ui.NewSignal(0)
+	e.weather = ui.NewSignal(int(s.Weather.Code()))
+	e.look = ui.NewSignal(max(0, slices.Index(engine.LookNames, s.Look.Name)))
+	e.lookAmt = ui.NewSignal(lookAmount(s.Look))
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}

@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hashrock/isometric-render/engine"
+	"github.com/hashrock/isometric-render/gpu"
 )
 
 // Export sizes and qualities, as the export panel offers them.
@@ -65,6 +66,8 @@ func (e *Editor) export(path string, size, quality int, secs float64) {
 	ents := append([]engine.Entity(nil), e.Scene.Entities...)
 	sprites, _ := e.Scene.Sprites()
 	outline, now, weather := e.outline.Peek(), e.now, e.Scene.Weather
+	// the look as the viewport shows it: its DIPs, in the picture's pixels
+	look, lookScale := e.Scene.Look, float64(w)/float64(max(e.viewRect.W, 64))
 	e.exporting.Set(0)
 	run := func(report func(float64)) (image.Image, error) {
 		L := engine.NewLighter(world, env, lights, q)
@@ -93,6 +96,9 @@ func (e *Editor) export(path string, size, quality int, secs float64) {
 			frames := engine.AnimFrames(L, lm, engine.Anim{Env: env, Cam: cam, Entities: ents, Sprites: sprites, Frames: n, FPS: gifFPS,
 				Opts: engine.RenderOpts{W: w, H: h, SSAA: min(ssaa, 2), Outline: outline, Time: now, Weather: weather}},
 				func(done, total int) { report(0.5 + 0.45*float64(done)/float64(total)) })
+			for i, f := range frames {
+				frames[i] = gpu.ApplyLook(f, look, now+float64(i)/gifFPS, lookScale)
+			}
 			report(0.97)
 			f, err := os.Create(path)
 			if err != nil {
@@ -109,6 +115,7 @@ func (e *Editor) export(path string, size, quality int, secs float64) {
 		img := image.NewRGBA(fr.Img.Bounds())
 		copy(img.Pix, fr.Img.Pix)
 		engine.Composite(img, fr, L, ents, sprites, now)
+		img = gpu.ApplyLook(img, look, now, lookScale)
 		return img, writePNG(path, img)
 	}
 	finish := func(err error, took time.Duration) {

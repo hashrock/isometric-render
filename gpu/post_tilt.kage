@@ -1,0 +1,12 @@
+package main
+
+// The look's blur above and below a sharp band: the backdrop, blurred,
+// over the picture where it leaves the band.
+
+var Band vec2 // the band's middle and half height, of the picture's height
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	y := pos.y / rectSize().y
+	m := smoothstep(Band.y, Band.y+0.3, abs(y-Band.x))
+	return backdropSample(pos) * m
+}
