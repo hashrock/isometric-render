@@ -1261,3 +1261,22 @@ func fmtSnap(p *partSnap) string {
 	}
 	return out
 }
+
+// TestEditsStayHigh: once lit at high quality, an edit is lit again at
+// high quality at once (only what changed), so shadows do not change
+// after a drag; a change of the sun goes through a draft first.
+func TestEditsStayHigh(t *testing.T) {
+	r := newRig(t, flat())
+	r.e.quality.Set(true)
+	r.e.bakeNow(true)
+	r.click(engine.V(8.5, 8.5, 1), 0)
+	r.steps(1)
+	if b := r.e.baked; b == nil || !b.high || b.gen != r.e.gen {
+		t.Fatal("the edit was not lit at high quality at once")
+	}
+	r.e.Scene.Env.SunAzimuth += 30
+	r.e.changed()
+	if b := r.e.baked; b.high && b.gen == r.e.gen {
+		t.Fatal("a change of the sun was lit at high quality at once")
+	}
+}

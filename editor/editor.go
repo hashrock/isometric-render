@@ -297,7 +297,21 @@ func (e *Editor) changed() {
 	if e.dirtyName != nil {
 		e.dirtyName.Set(true)
 	}
-	e.kickBake(false)
+	e.kickBake(e.highAtOnce())
+}
+
+// highAtOnce reports whether an edit can be lit at high quality at once:
+// once there is a high bake to light again only what changed, which is
+// about as quick as a draft of everything, and shows the same shadows
+// while drawing as after. Not while the sun or the sky change: those
+// light everything again, and a draft follows a drag faster.
+func (e *Editor) highAtOnce() bool {
+	if !e.quality.Peek() {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastBake[1] != nil && e.lastBake[1].env == e.Scene.Env
 }
 
 // kickBake starts a bake of the current state unless one runs.
@@ -369,7 +383,7 @@ func (e *Editor) tick(pw, ph int, cpu bool) {
 		log.Printf("tick %dx%d gen=%d baked=%v baking=%v rendering=%v frame=%v res=%v", pw, ph, gen, b != nil, e.baking.Load(), e.rendering.Load(), e.frame != nil, e.frameRes.Load() != nil)
 	}
 	if b == nil || b.gen < gen {
-		e.kickBake(false)
+		e.kickBake(e.highAtOnce())
 	} else if !b.high && e.quality.Peek() {
 		// refine once things are still
 		if e.hqPending.IsZero() {
