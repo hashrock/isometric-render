@@ -38,6 +38,7 @@ type Renderer struct {
 	vox, index, lm    *ui.Bitmap
 	atlas             *ui.Bitmap
 	hmapY             int // the atlas row where the column heights start
+	top               int // the height above the highest solid cell
 	cols, lmCols, lmN int
 	size              [3]int
 	world             *engine.World
@@ -153,6 +154,10 @@ func (r *Renderer) buildAtlas(w *engine.World) {
 	nb := min(len(w.Palette), maxBlocks)
 	r.hmapY = entryRows(nb)*8 + 1
 	tops := engine.ColumnTops(w)
+	r.top = 0
+	for _, t := range tops {
+		r.top = max(r.top, int(t))
+	}
 	h := r.hmapY + (len(tops)+atlasW-1)/atlasW
 	img := image.NewRGBA(image.Rect(0, 0, atlasW, h))
 	for i, t := range tops {
@@ -275,6 +280,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 		"BgTop": lin(env.BgTop), "BgBot": lin(env.BgBottom), "Exposure": float32(env.Exposure),
 		"Fog": float32(env.Fog), "DepthMin": float32(dmin), "DepthMax": float32(dmax), "Outline": float32(f.Outline),
 		"GlossSky": vec(glossSky), "GlossSun": vec(glossSun), "GlintDir": vec(glint),
+		"ReflectDist": float32(engine.ReflectDist), "ReflectDim": float32(engine.ReflectDim),
 		"SunLum": float32(math.Max(env.SunIntensity*math.Max(sun.Z, 0), 1e-3)), "Time": float32(f.Time),
 		"EntryW": float32(entryW), "PerRow": float32(perRow),
 	}
@@ -283,6 +289,7 @@ func (r *Renderer) Draw(p *ui.Painter, box ui.Rect, f Frame) {
 	u["WScale"] = float32(S)
 	u["WFocus"] = float32(ws.FocusDepth)
 	u["HMapY"] = float32(r.hmapY)
+	u["TopZ"] = float32(r.top)
 	ws.Light(env, r.sources)
 	lp := make([]float32, engine.MaxDropLights*4)
 	lc := make([]float32, engine.MaxDropLights*4)

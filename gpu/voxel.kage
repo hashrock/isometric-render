@@ -2,7 +2,8 @@ package main
 
 // The isometric voxel renderer on the GPU. Each pixel walks the block grid
 // along the line of sight (orthographic, toward -Dir), shades the face it
-// hits with its texture and the baked lightmap, traces the voxel models
+// hits with its texture and the baked lightmap (a glossy top face, water,
+// also mirrors what its reflected line of sight meets), traces the voxel models
 // (the cat) with depth, adds glow around lights, and tone maps.
 //
 // image0: blocks, z slices tiled (R = palette index, G = exposed faces mask)
@@ -44,6 +45,9 @@ var GlossSky vec3
 var GlossSun vec3
 var GlintDir vec3
 var SunLum float
+var ReflectDist float // how far a glossy face's reflection reaches
+var ReflectDim float  // how much of what it mirrors comes back
+var TopZ float        // the height above the highest solid cell
 var Time float
 var EntryW float // atlas: texels across a palette entry
 var PerRow float // atlas: palette entries to a row
@@ -805,33 +809,15 @@ func wetSnow(alb vec3, up bool, cx, cy, cz int, p vec3) vec3 {
 	return alb
 }
 
-func Fragment(dst vec4, pos vec2) vec4 {
-	// the line of sight through this pixel: a point on the focus plane, then away from the viewer
-	q := pos - Center
-	wx := Inv.x*q.x + Inv.y*q.y
-	wy := Inv.z*q.x + Inv.w*q.y
-	far := Size.x + Size.y + Size.z
-	o := Focus + vec3(wx, wy, 0) + Dir*(2*far)
-	d := -Dir
-
-	bgK := clamp(pos.y/rectSize().y, 0, 1)
-	bg := mix(BgTop, BgBot, bgK)
-
-	hit := false
-	hdepth := -1e9
-	var hp vec3
-	id := 0
-	face := 0
-	sub := -1
-	subPart := 0
-	relief := false
-	cx := 0
-	cy := 0
-	cz := 0
-
+// march walks the block grid from o along unit d up to ray time maxT,
+// into parts and blocks with relief. It returns the cell hit and the ray
+// time, and the material (0 for none), the face entered through (-1 when
+// the ray started in the cell), the sub-voxel (-1 for a whole block) and
+// the part's entry showing now (-1 for a block with relief).
+func march(o vec3, d vec3, maxT float) (vec4, vec4) {
 	// clip to the grid's box
 	t0 := 0.0
-	t1 := 1e9
+	t1 := maxT
 	entry := -1
 	ta := (0 - o.x) / d.x
 	tb := (Size.x - o.x) / d.x
@@ -863,6 +849,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		entry = 2
 	}
 	t1 = min(t1, tb)
+	if d.z > 0 {
+		t1 = min(t1, (TopZ-o.z)/d.z) // nothing to meet above the highest block
+	}
 
 	if t0 <= t1 {
 		p := o + d*(t0+1e-4)
@@ -900,7 +889,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			tmz = (float(iz) - p.z) / d.z
 		}
 		tc := t0
-		f := 0
+		f := -1
 		if entry == 0 {
 			f = 0
 			if sx > 0 {
@@ -911,7 +900,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			if sy > 0 {
 				f = 3
 			}
-		} else {
+		} else if entry == 2 {
 			f = 4
 			if sz > 0 {
 				f = 5
@@ -926,41 +915,16 @@ func Fragment(dst vec4, pos vec2) vec4 {
 					pv := frameOf(v)
 					r := subTrace(pv, o, d, tc, f, vec3(float(ix), float(iy), float(iz)), false, 0)
 					if r.x >= 0 {
-						hit = true
-						sub = int(r.x + 0.5)
-						id = int(r.w + 0.5)
-						face = int(r.y + 0.5)
-						cx = ix
-						cy = iy
-						cz = iz
-						hp = o + d*(tc+r.z)
-						subPart = pv
-						break
+						return vec4(float(ix), float(iy), float(iz), tc+r.z), vec4(r.w, r.y, r.x, float(pv))
 					}
 				} else if hasRelief(v) {
 					open := int(voxel(ix, iy, iz).g*255 + 0.5)
 					r := subTrace(v, o, d, tc, f, vec3(float(ix), float(iy), float(iz)), true, open)
 					if r.x >= 0 {
-						hit = true
-						relief = true
-						sub = int(r.x + 0.5)
-						id = v
-						face = int(r.y + 0.5)
-						cx = ix
-						cy = iy
-						cz = iz
-						hp = o + d*(tc+r.z)
-						break
+						return vec4(float(ix), float(iy), float(iz), tc+r.z), vec4(float(v), r.y, r.x, -1)
 					}
 				} else {
-					hit = true
-					id = v
-					face = f
-					cx = ix
-					cy = iy
-					cz = iz
-					hp = o + d*tc
-					break
+					return vec4(float(ix), float(iy), float(iz), tc), vec4(float(v), float(f), -1, 0)
 				}
 			}
 			if tmx < tmy && tmx < tmz {
@@ -992,6 +956,155 @@ func Fragment(dst vec4, pos vec2) vec4 {
 				break
 			}
 		}
+	}
+	return vec4(0), vec4(0, 0, -1, 0)
+}
+
+// shadeAt is engine.shadeHit before gloss: the color of what a ray hit at
+// hp and the light on it; wet adds rain and snow on the surface.
+func shadeAt(hp vec3, id, face, sub, subPart int, relief bool, cx, cy, cz int, wet bool) (vec3, vec3) {
+	corner := vec3(float(cx), float(cy), float(cz))
+	lp := hp - corner
+	tuv := faceUV(lp, face)
+	u := tuv.x
+	v := tuv.y
+	blk := info(id)
+	fine := floor((hp-faceNormal(face)*0.0001)*4)
+	vopen := int(voxel(cx, cy, cz).g*255 + 0.5)
+	if sub >= 0 {
+		fine = corner*4 + vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
+		if !relief {
+			vopen = 63
+		}
+	}
+	alb := voxColor(id, int(fine.x), int(fine.y), int(fine.z), vopen)
+	if blk.x > 0 {
+		return alb * blk.x, vec3(0)
+	} else {
+		if wet {
+			alb = wetSnow(alb, face == 4, cx, cy, cz, hp)
+		}
+		light := vec3(0)
+		if relief {
+			open := int(voxel(cx, cy, cz).g*255 + 0.5)
+			if bit(open, face) == 1 {
+				// the floor of a groove: as deep as it sinks, darker
+				light = lightAt(cx, cy, cz, face, u, v) * clamp(1-1.6*planeDist(lp, face), 0.55, 1)
+			} else {
+				// a groove's wall: the light of the nearest showing face
+				g := face
+				bd := 9.0
+				for k := 0; k < 6; k++ {
+					if bit(open, k) == 1 && planeDist(lp, k) < bd {
+						bd = planeDist(lp, k)
+						g = k
+					}
+				}
+				guv := faceUV(lp, g)
+				light = lightAt(cx, cy, cz, g, guv.x, guv.y) * 0.7
+			}
+		} else if sub >= 0 {
+			sc := vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
+			luv := faceUV(lp*4-sc, face)
+			ta := subA(subPart, sub)
+			tb := subB(subPart, sub)
+			mask := int(ta.g*255 + 0.5)
+			prefix := int(ta.b*255+0.5) + int(tb.r*255+0.5)*256
+			light = lightIdx(baseIndex(cx, cy, cz)+frameOffset(subPart)+prefix+popBelow(mask, face), luv.x, luv.y)
+		} else {
+			light = lightAt(cx, cy, cz, face, u, v)
+		}
+		if !(sub >= 0 && !relief) && bit(int(voxel(cx, cy, cz).g*255+0.5), face) == 0 && (!relief || int(voxel(cx, cy, cz).g*255+0.5) == 0) {
+			light = borrowLight(cx, cy, cz, face, hp)
+		}
+		return alb * light, light
+	}
+	return vec3(0), vec3(0)
+}
+
+// ripple is engine.ripple: the normal of a glossy top face at p, tilted
+// texel by texel by slow waves across the rows and a little noise.
+func ripple(p vec3) vec3 {
+	qx := floor(p.x * 8)
+	qy := floor(p.y * 8)
+	h := whash(vec3(qx, qy, 3))
+	return normalize(vec3(0.02*sin(qy*0.9+Time*1.7)+0.008*(h.x-0.5), 0.02*sin(qx*0.9+Time*1.3)+0.008*(h.y-0.5), 1))
+}
+
+// gloss is engine.gloss where the mirrored line of sight escapes: the sky,
+// and a sun glint off a face of normal n where it is sunlit.
+func gloss(n vec3, light vec3) vec3 {
+	lit := clamp((light.x+light.y+light.z)/3/SunLum, 0, 1)
+	spec := pow(max(dot(n, GlintDir), 0), 400) * 2.5 * lit
+	return GlossSky*(0.4+0.6*lit) + GlossSun*spec
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	// the line of sight through this pixel: a point on the focus plane, then away from the viewer
+	q := pos - Center
+	wx := Inv.x*q.x + Inv.y*q.y
+	wy := Inv.z*q.x + Inv.w*q.y
+	far := Size.x + Size.y + Size.z
+	o := Focus + vec3(wx, wy, 0) + Dir*(2*far)
+	d := -Dir
+
+	bgK := clamp(pos.y/rectSize().y, 0, 1)
+	bg := mix(BgTop, BgBot, bgK)
+
+	hit := false
+	hdepth := -1e9
+	var hp vec3
+	face := 0
+
+	// walk the grid; from a glossy top face, once more along the mirrored
+	// line of sight (one loop, so the shader holds one copy of the walk)
+	var col vec3
+	glossy := 0.0
+	var light vec3
+	var gn vec3
+	refl := vec3(-1)
+	ro := o
+	rd := d
+	maxT := 1e9
+	for b := 0; b < 2; b++ {
+		ma, mb := march(ro, rd, maxT)
+		if mb.x < 0.5 || mb.y < -0.5 {
+			break // a miss, or a reflection starting in the cell it hits
+		}
+		bx := int(ma.x + 0.5)
+		by := int(ma.y + 0.5)
+		bz := int(ma.z + 0.5)
+		bp := ro + rd*ma.w
+		bid := int(mb.x + 0.5)
+		bf := int(mb.y + 0.5)
+		bs := int(floor(mb.z + 0.5))
+		bpart := int(mb.w + 0.5)
+		brel := mb.w < -0.5
+		c, l := shadeAt(bp, bid, bf, bs, bpart, brel, bx, by, bz, b == 0)
+		if b == 1 {
+			refl = c * ReflectDim
+			break
+		}
+		hit = true
+		hp = bp
+		face = bf
+		col = c
+		light = l
+		blk := info(bid)
+		if blk.x > 0 || blk.y <= 0 || face != 4 {
+			break
+		}
+		glossy = blk.y
+		gn = ripple(hp)
+		ro = hp + vec3(0, 0, 0.001)
+		rd = d - gn*(2*dot(d, gn))
+		maxT = ReflectDist
+	}
+	if glossy > 0 {
+		if refl.x < 0 {
+			refl = gloss(gn, light)
+		}
+		col = col*(1-0.4*glossy) + refl*(glossy*0.6)
 	}
 
 	// voxel models in front of the blocks
@@ -1055,7 +1168,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		rigK = -1
 	}
 
-	var col vec3
 	if rigK >= 0 {
 		k6 := rigK * 6
 		lx := RigLight[k6].rgb
@@ -1081,68 +1193,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			col = mix(col, bg/max(Exposure, 0.001), Fog*farness*farness)
 		}
 	} else if hit {
-		corner := vec3(float(cx), float(cy), float(cz))
-		lp := hp - corner
-		tuv := faceUV(lp, face)
-		u := tuv.x
-		v := tuv.y
-		blk := info(id)
-		fine := floor((hp-faceNormal(face)*0.0001)*4)
-		vopen := int(voxel(cx, cy, cz).g*255 + 0.5)
-		if sub >= 0 {
-			fine = corner*4 + vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
-			if !relief {
-				vopen = 63
-			}
-		}
-		alb := voxColor(id, int(fine.x), int(fine.y), int(fine.z), vopen)
-		if blk.x > 0 {
-			col = alb * blk.x
-		} else {
-			alb = wetSnow(alb, face == 4, cx, cy, cz, hp)
-			light := vec3(0)
-			if relief {
-				open := int(voxel(cx, cy, cz).g*255 + 0.5)
-				if bit(open, face) == 1 {
-					// the floor of a groove: as deep as it sinks, darker
-					light = lightAt(cx, cy, cz, face, u, v) * clamp(1-1.6*planeDist(lp, face), 0.55, 1)
-				} else {
-					// a groove's wall: the light of the nearest showing face
-					g := face
-					bd := 9.0
-					for k := 0; k < 6; k++ {
-						if bit(open, k) == 1 && planeDist(lp, k) < bd {
-							bd = planeDist(lp, k)
-							g = k
-						}
-					}
-					guv := faceUV(lp, g)
-					light = lightAt(cx, cy, cz, g, guv.x, guv.y) * 0.7
-				}
-			} else if sub >= 0 {
-				sc := vec3(float(sub-(sub/4)*4), float((sub/4)-(sub/16)*4), float(sub/16))
-				luv := faceUV(lp*4-sc, face)
-				ta := subA(subPart, sub)
-				tb := subB(subPart, sub)
-				mask := int(ta.g*255 + 0.5)
-				prefix := int(ta.b*255+0.5) + int(tb.r*255+0.5)*256
-				light = lightIdx(baseIndex(cx, cy, cz)+frameOffset(subPart)+prefix+popBelow(mask, face), luv.x, luv.y)
-			} else {
-				light = lightAt(cx, cy, cz, face, u, v)
-			}
-			if !(sub >= 0 && !relief) && bit(int(voxel(cx, cy, cz).g*255+0.5), face) == 0 && (!relief || int(voxel(cx, cy, cz).g*255+0.5) == 0) {
-				light = borrowLight(cx, cy, cz, face, hp)
-			}
-			col = alb * light
-			if blk.y > 0 && face == 4 {
-				rip := vec3(sin(hp.x*9+Time*1.7)*0.05, sin(hp.y*11+Time*1.3)*0.05, 1)
-				n := normalize(rip)
-				lit := clamp((light.x+light.y+light.z)/3/SunLum, 0, 1)
-				spec := pow(max(dot(n, GlintDir), 0), 400) * 2.5 * lit
-				refl := GlossSky*(0.4+0.6*lit) + GlossSun*spec
-				col = col*(1-0.4*blk.y) + refl*(blk.y*0.6)
-			}
-		}
 		hdepth = dot(hp-Focus, Dir)
 		// contact shadows of characters standing on this top face
 		if face == 4 {

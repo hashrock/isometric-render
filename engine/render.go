@@ -212,7 +212,8 @@ func borrowLight(w *World, lm *Lightmap, cx, cy, cz, f int, pt Vec3) (Vec3, int3
 }
 
 // shadeHit returns the color (linear, before exposure) of what a ray hit
-// at pt, and the lightmap face it took its light from (-1 for none).
+// at pt, and the lightmap face it took its light from (-1 for none). With
+// g nil (a hit seen in a reflection) glossy faces mirror nothing.
 func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64, wt Weather, t float64, vd Vec3) (Vec3, int32) {
 	cx, cy, cz := h.Cell[0], h.Cell[1], h.Cell[2]
 	m := &w.Palette[h.ID]
@@ -274,10 +275,8 @@ func shadeHit(w *World, lm *Lightmap, g *glossEnv, h Hit, pt Vec3, grid float64,
 	}
 	c := alb.Hadamard(light)
 	if h.VFace == FacePZ {
-		if m.Gloss > 0 {
-			fr := FaceRef{X: int16(cx), Y: int16(cy), Z: int16(cz), F: FacePZ}
-			tu, tv := fr.TexUV(u, v)
-			c = c.Mul(1 - 0.4*m.Gloss).Add(gloss(g, light, tu, tv, cx, cy).Mul(m.Gloss * 0.6))
+		if m.Gloss > 0 && g != nil {
+			c = c.Mul(1 - 0.4*m.Gloss).Add(gloss(w, lm, g, light, pt, t, vd).Mul(m.Gloss * 0.6))
 		}
 		if grid > 0 && (h.Sub < 0 || relief) && min(u, v, 1-u, 1-v) < 0.04 {
 			c = c.Mul(1 - grid*0.25)
@@ -399,14 +398,36 @@ func newGlossEnv(env *Env, v *View) glossEnv {
 	return g
 }
 
-// gloss returns the reflected light at a glossy top face: sky, plus a sun
-// glint where the face is sunlit (judged from its baked light), rippled.
-func gloss(g *glossEnv, light Vec3, u, v float64, bx, by int) Vec3 {
-	// a gentle ripple tilts the normal per texel
-	tx, ty := int(u*TexSize), int(v*TexSize)
-	nx := (hashf(bx*TexSize+tx, by*TexSize+ty, 7) - 0.5) * 0.12
-	ny := (hashf(bx*TexSize+tx, by*TexSize+ty, 9) - 0.5) * 0.12
-	n := Vec3{nx, ny, 1}.Norm()
+// ReflectDist is how far a glossy face's reflection reaches, in cells,
+// and ReflectDim how much of what it mirrors comes back: water swallows
+// some, so it reads as water rather than a mirror.
+const (
+	ReflectDist = 56
+	ReflectDim  = 0.8
+)
+
+// ripple returns the normal of a glossy top face at p: tilted texel by
+// texel by slow waves across the rows, swaying with time, and a little
+// noise.
+func ripple(p Vec3, t float64) Vec3 {
+	qx, qy := math.Floor(p.X*TexSize), math.Floor(p.Y*TexSize)
+	hx, hy, _ := whash(qx, qy, 3)
+	return Vec3{0.02*math.Sin(qy*0.9+t*1.7) + 0.008*(hx-0.5), 0.02*math.Sin(qx*0.9+t*1.3) + 0.008*(hy-0.5), 1}.Norm()
+}
+
+// gloss returns the reflected light at a glossy top face at pt: what the
+// mirrored line of sight meets, darkened as water swallows some of it, or
+// where it escapes, the sky plus a sun glint where the face is sunlit
+// (judged from its baked light).
+func gloss(w *World, lm *Lightmap, g *glossEnv, light, pt Vec3, t float64, vd Vec3) Vec3 {
+	n := ripple(pt, t)
+	d := vd.Mul(-1)
+	r := d.Sub(n.Mul(2 * d.Dot(n)))
+	o := Vec3{pt.X, pt.Y, pt.Z + 1e-3}
+	if h := w.TraceAt(o, r, ReflectDist, [3]int{-1, -1, -1}, t); h.Hit && h.VFace >= 0 {
+		c, _ := shadeHit(w, lm, nil, h, o.Add(r.Mul(h.T)), 0, Weather{}, t, vd)
+		return c.Mul(ReflectDim)
+	}
 	lit := clamp01((light.X + light.Y + light.Z) / 3 / g.sunLum)
 	spec := math.Pow(max(n.Dot(g.glintDir), 0), 400) * 2.5 * lit
 	return g.sky.Mul(0.4 + 0.6*lit).Add(g.sun.Mul(spec))
