@@ -5,7 +5,7 @@ import "fmt"
 // Sample scenes built from the library's parts and prefabs.
 
 // SampleNames lists the scenes Sample builds.
-var SampleNames = []string{"room", "town", "city"}
+var SampleNames = []string{"room", "town", "city", "village"}
 
 // Sample returns a named sample scene, or nil.
 func Sample(name string) *Scene {
@@ -16,6 +16,8 @@ func Sample(name string) *Scene {
 		return TownScene()
 	case "city":
 		return CityScene()
+	case "village":
+		return VillageScene()
 	case "demo":
 		return DemoScene(32)
 	}

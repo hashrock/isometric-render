@@ -78,6 +78,7 @@ func (e *Editor) toolbar() {
 			m.Item("Cute room").Subtitle("furniture parts").OnClick(func() { e.LoadScene(engine.Sample("room"), "") })
 			m.Item("Town").Subtitle("houses, shops, a park").OnClick(func() { e.LoadScene(engine.Sample("town"), "") })
 			m.Item("City at night").Subtitle("towers of stacked floors").OnClick(func() { e.LoadScene(engine.Sample("city"), "") })
+			m.Item("Lakeside village").Subtitle("props and animated parts at dusk").OnClick(func() { e.LoadScene(engine.Sample("village"), "") })
 			m.Item("Empty field").OnClick(func() {
 				sc := engine.NewScene(64, 64, 32)
 				sc.World.Fill(0, 0, 0, 63, 63, 0, engine.BDirt)

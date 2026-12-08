@@ -20,7 +20,7 @@ import (
 
 const usage = `isocli — isometric voxel engine CLI
 
-  new      -o scene.json [-preset demo|room|town|city|flat|empty] [-size 32]
+  new      -o scene.json [-preset demo|room|town|city|village|flat|empty] [-size 32]
   info     scene.json
   render   scene.json -o out.png [-w 1280 -h 800 -ssaa 2 -q draft|high|ultra -angle a -zoom z -env day|sunset|night|overcast -t sec -outline 0.4 -weather rain|snow]
            -o out.gif writes an animation: -frames 24 -fps 12
@@ -107,14 +107,14 @@ func parse(fs *flag.FlagSet, args []string) []string {
 func cmdNew(args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
 	out := fs.String("o", "scene.json", "output")
-	preset := fs.String("preset", "demo", "demo|room|town|city|flat|empty")
+	preset := fs.String("preset", "demo", "demo|room|town|city|village|flat|empty")
 	size := fs.Int("size", 32, "world width and depth, in pairs of cells (the demo's island scale)")
 	parse(fs, args)
 	var s *engine.Scene
 	switch *preset {
 	case "demo":
 		s = engine.DemoScene(*size)
-	case "room", "town", "city":
+	case "room", "town", "city", "village":
 		s = engine.Sample(*preset)
 	case "flat":
 		n := *size * engine.Scale

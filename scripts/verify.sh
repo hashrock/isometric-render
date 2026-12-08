@@ -11,7 +11,7 @@ go run ./cmd/isocli new -o out/demo.json
 go run ./cmd/isocli render out/demo.json -o out/render.png
 go run ./cmd/isocli sheet out/demo.json -o out/sheet.png -zoom 10
 go run ./cmd/isocli ui out/demo.json -o out/ui.png
-for n in room town city; do
+for n in room town city village; do
 	go run ./cmd/isocli new -preset $n -o out/samples/$n.json
 	go run ./cmd/isocli render out/samples/$n.json -o out/samples/$n.png -w 1000 -h 700
 done
