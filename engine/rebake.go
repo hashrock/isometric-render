@@ -49,20 +49,23 @@ func (b box) hits(p, d Vec3, tmax float64) bool {
 	return true
 }
 
-// changedCells returns the box of the cells in which a and b differ; any
-// is false when none do, and all is true when they cannot be compared
-// cell by cell (their sizes or the blocks' light differ).
+// changedCells returns the box of the cells in which a and b differ: a
+// different block, or the same block lit differently in b's palette (a
+// part carved, a color changed). any is false when none do, and all is
+// true when they cannot be compared cell by cell (their sizes differ, or
+// entries went away).
 func changedCells(a, b *World) (bx box, any, all bool) {
-	if a.W != b.W || a.D != b.D || a.H != b.H || !sameLightPalette(a.Palette, b.Palette) {
+	if a.W != b.W || a.D != b.D || a.H != b.H || len(a.Palette) > len(b.Palette) {
 		return box{}, true, true
 	}
+	dirty := changedEntries(a.Palette, b)
 	lo := [3]int{a.W, a.D, a.H}
 	hi := [3]int{-1, -1, -1}
 	i := 0
 	for z := range a.H {
 		for y := range a.D {
 			for x := range a.W {
-				if a.Vox[i] != b.Vox[i] {
+				if v := b.Vox[i]; a.Vox[i] != v || dirty[v] || dirty[a.Vox[i]] {
 					lo = [3]int{min(lo[0], x), min(lo[1], y), min(lo[2], z)}
 					hi = [3]int{max(hi[0], x), max(hi[1], y), max(hi[2], z)}
 				}
@@ -76,20 +79,33 @@ func changedCells(a, b *World) (bx box, any, all bool) {
 	return box{Vec3{float64(lo[0]), float64(lo[1]), float64(lo[2])}, Vec3{float64(hi[0] + 1), float64(hi[1] + 1), float64(hi[2] + 1)}}, true, false
 }
 
-// sameLightPalette reports whether two palettes give the same light: the
-// same blocks, colors, glow and parts.
-func sameLightPalette(a, b []BlockType) bool {
-	if len(a) != len(b) {
-		return false
+// changedEntries marks the entries of b's palette that give other light
+// than in old: new ones, and those whose color, glow or sub-voxels
+// changed, or one of whose frames did.
+func changedEntries(old []BlockType, b *World) []bool {
+	raw := make([]bool, len(b.Palette))
+	for i := range b.Palette {
+		raw[i] = i >= len(old) || !sameLight(&old[i], &b.Palette[i])
 	}
-	for i := range a {
-		p, q := &a[i], &b[i]
-		if p.Color != q.Color || p.Top != q.Top || p.Pattern != q.Pattern || p.Emit != q.Emit || p.Radius != q.Radius ||
-			p.Frames != q.Frames || p.Stride != q.Stride || p.Frame != q.Frame || !bytes.Equal(p.Part, q.Part) {
-			return false
+	dirty := append([]bool(nil), raw...)
+	for i := range b.Palette {
+		if f := b.Palette[i].Frames; f > 1 && !dirty[i] {
+			for k := range f {
+				if j := b.FrameOf(ID(i), k); int(j) < len(raw) && raw[j] {
+					dirty[i] = true
+					break
+				}
+			}
 		}
 	}
-	return true
+	return dirty
+}
+
+// sameLight reports whether two entries give the same light: the same
+// colors, glow and parts.
+func sameLight(p, q *BlockType) bool {
+	return p.Color == q.Color && p.Top == q.Top && p.Pattern == q.Pattern && p.Emit == q.Emit && p.Radius == q.Radius &&
+		p.Frames == q.Frames && p.Stride == q.Stride && p.Frame == q.Frame && bytes.Equal(p.Part, q.Part)
 }
 
 // Affected returns whether a face of L's world may be lit differently

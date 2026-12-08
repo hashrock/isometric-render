@@ -22,6 +22,8 @@ func TestRebake(t *testing.T) {
 	base, _ := sc.Build()
 	cx, cy := base.W/2, base.D/2
 	stone, lamp := idNamed(base, "stone"), idNamed(base, "lamp")
+	part := base.NewPart("carved", stone)
+	base.Set(cx-3, cy-3, base.Height(cx-3, cy-3), part)
 	edits := []struct {
 		name string
 		do   func(w *World)
@@ -42,6 +44,13 @@ func TestRebake(t *testing.T) {
 			}
 		}},
 		{"lamp", func(w *World) { w.Set(cx+3, cy+3, w.Height(cx+3, cy+3), lamp) }},
+		{"carve", func(w *World) {
+			// a part's sub-voxels: the cells holding it change
+			for i := range 16 {
+				w.Palette[part].Part[48+i] = 0
+			}
+			w.UpdatePart(part)
+		}},
 	}
 	for _, q := range []Quality{QualityDraft, QualityHigh} {
 		oldL := NewLighter(base, sc.Env, sc.Lights, q)
