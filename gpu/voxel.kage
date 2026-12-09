@@ -680,7 +680,7 @@ func weather(col vec3, pos vec2, hitW float, pf vec3) vec3 {
 	sh := vec3(0)
 	odds := 2.0 * amt
 	if rain {
-		sh = vec3(0.18, 0.06, mod(Time*9, 4096))
+		sh = vec3(0, 0, mod(Time*18, 4096))
 		odds = 1.28 * amt
 	} else {
 		sh.z = mod(Time*0.7, 4096)

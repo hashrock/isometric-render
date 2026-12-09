@@ -219,6 +219,13 @@ func (e *Editor) bindSettings() {
 			e.wake()
 		}
 	})
+	ui.Watch(func() float64 { return e.weatherAmt.Get() }, func(v, prev float64) {
+		if v != e.Scene.Weather.Level() {
+			e.Scene.Weather.Amount = max(v, 0.01) // 0 would mean unset
+			e.dirtyName.Set(true)
+			e.wake()
+		}
+	})
 	ui.Watch(func() engine.Look {
 		return engine.Look{Name: engine.LookNames[e.look.Get()], Amount: e.lookAmt.Get(), Tilt: e.tilt.Get()}
 	}, func(v, prev engine.Look) {
@@ -261,6 +268,9 @@ func (e *Editor) rightPanel() {
 		})
 		section("cloud-rain", "WEATHER", func() {
 			tiles([]tileItem{{"sun-dim", "Clear"}, {"cloud-rain", "Rain"}, {"snowflake", "Snow"}}, e.weather.Get, e.weather.Set)
+			ui.Show(func() bool { return e.weather.Get() != 0 }, func() {
+				sliderRow("cloud-rain", "Amount", e.weatherAmt, 0.05, 1, "%.2f")
+			})
 		})
 		section("aperture", "LOOK", func() {
 			tileGrid([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"clapperboard", "Cinema"}, {"cassette-tape", "VHS"}},
@@ -476,6 +486,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.stamp.Set("")
 	e.rot.Set(0)
 	e.weather.Set(int(sc.Weather.Code()))
+	e.weatherAmt.Set(sc.Weather.Level())
 	e.look.Set(max(0, slices.Index(engine.LookNames, sc.Look.Name)))
 	e.lookAmt.Set(lookAmount(sc.Look))
 	e.tilt.Set(sc.Look.Tilt)

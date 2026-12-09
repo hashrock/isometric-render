@@ -73,6 +73,7 @@ type Editor struct {
 	expLen     *ui.Signal[int]     // GIF length choice
 	exporting  *ui.Signal[float64] // progress 0..1, -1 when idle
 	weather    *ui.Signal[int]     // 0 clear, 1 rain, 2 snow
+	weatherAmt *ui.Signal[float64] // how much rain or snow, 0..1
 	look       *ui.Signal[int]     // index in engine.LookNames
 	lookAmt    *ui.Signal[float64] // how strongly
 	tilt       *ui.Signal[float64] // the look's tilt-shift, 0..1
@@ -271,6 +272,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.expLen = ui.NewSignal(1)
 	e.exporting = ui.NewSignal(-1.0)
 	e.weather = ui.NewSignal(int(s.Weather.Code()))
+	e.weatherAmt = ui.NewSignal(s.Weather.Level())
 	e.look = ui.NewSignal(max(0, slices.Index(engine.LookNames, s.Look.Name)))
 	e.lookAmt = ui.NewSignal(lookAmount(s.Look))
 	e.tilt = ui.NewSignal(s.Look.Tilt)

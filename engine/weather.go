@@ -33,10 +33,11 @@ func (wt Weather) Code() float64 {
 // WeatherSteps is the most cells a pixel looks through.
 const WeatherSteps = 40
 
-// Rain falls this fast (cells a second), slanting this much (cells
-// sideways a cell down), its streaks this long; snow falls this fast.
+// Rain falls this fast (cells a second), straight down unless it slants
+// (cells sideways a cell down), its streaks this long; snow falls this
+// fast.
 const (
-	rainSpeed, rainSlantX, rainSlantY, rainLen = 9.0, 0.18, 0.06, 0.8
+	rainSpeed, rainSlantX, rainSlantY, rainLen = 18.0, 0, 0, 0.8
 	rainOdds, snowOdds                         = 1.28, 2.0 // drops a cell
 	snowSpeed                                  = 0.7
 )
@@ -154,6 +155,9 @@ func whash(x, y, z float64) (float64, float64, float64) {
 	p0, p1, p2 = p0+d, p1+d, p2+d
 	return fract((p0 + p1) * p2), fract((p0 + p0) * p1), fract((p1 + p0) * p0)
 }
+
+// Level is how much weather there is, 0.6 when unset.
+func (wt Weather) Level() float64 { return wt.amount() }
 
 // amount is how much weather there is, 0.6 when unset.
 func (wt Weather) amount() float64 {
