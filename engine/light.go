@@ -108,6 +108,9 @@ type Lightmap struct {
 	Sub   []int32 // per cell of a part: its first face; the faces of its sub-voxels follow in order
 	Data  []Vec3
 	Faces []FaceRef
+	// Mid is the light at the middle of each sub-voxel face (X < 0 when
+	// hidden), from which its corners are made (see bakeFaces)
+	Mid []Vec3
 }
 
 // FaceRef names a face of a block, or of sub-voxel S-1 of a part (S > 0).
@@ -444,17 +447,8 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 	}
 	lm := L.Bake0()
 	s := lm.N + 1
-	var todo []int
+	todo := []int{}
 	same := old != nil && old.N == lm.N && len(old.Index) == len(lm.Index)
-	var oldSub map[FaceRef]int32
-	if same {
-		oldSub = map[FaceRef]int32{}
-		for i, fr := range old.Faces {
-			if fr.S > 0 {
-				oldSub[fr] = int32(i)
-			}
-		}
-	}
 	// which faces to light again, and the old light of the others, on
 	// every CPU: a large world has many faces to look at
 	redo := make([]bool, len(lm.Faces))
@@ -465,15 +459,14 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 			if same && fr.S == 0 {
 				oi = old.Index[L.W.idx(int(fr.X), int(fr.Y), int(fr.Z))*6+int(fr.F)]
 			} else if same {
-				if o, ok := oldSub[fr]; ok {
-					oi = o
-				}
+				oi = old.subFace(L.W, fr, i-int(lm.Sub[L.W.idx(int(fr.X), int(fr.Y), int(fr.Z))]))
 			}
 			if oi < 0 || dirty(fr) {
 				redo[i] = true
 				continue
 			}
 			copy(lm.Data[i*s*s:(i+1)*s*s], old.Data[int(oi)*s*s:(int(oi)+1)*s*s])
+			lm.Mid[i] = old.Mid[oi]
 		}
 	})
 	for i, r := range redo {
@@ -483,6 +476,30 @@ func (L *Lighter) Rebake(old *Lightmap, dirty func(FaceRef) bool) *Lightmap {
 	}
 	L.bakeFaces(lm, todo)
 	return lm
+}
+
+// subFace returns the face of lm that is fr, -1 for none: the faces of a
+// part's cell are in order, so where the cell holds the same part as
+// before it is the k-th of the cell's faces then too; else it is looked
+// for among them.
+func (lm *Lightmap) subFace(w *World, fr FaceRef, k int) int32 {
+	base := lm.Sub[w.idx(int(fr.X), int(fr.Y), int(fr.Z))]
+	if base < 0 {
+		return -1
+	}
+	same := func(i int) bool {
+		g := lm.Faces[i]
+		return g.X == fr.X && g.Y == fr.Y && g.Z == fr.Z && g.S > 0
+	}
+	if i := int(base) + k; i < len(lm.Faces) && lm.Faces[i] == fr {
+		return int32(i)
+	}
+	for i := int(base); i < len(lm.Faces) && same(i); i++ {
+		if lm.Faces[i] == fr {
+			return int32(i)
+		}
+	}
+	return -1
 }
 
 // Bake0 lays out a lightmap without computing it.
@@ -528,74 +545,135 @@ func (L *Lighter) Bake0() *Lightmap {
 	}
 	s := lm.N + 1
 	lm.Data = make([]Vec3, len(lm.Faces)*s*s)
+	lm.Mid = make([]Vec3, len(lm.Faces))
 	return lm
 }
 
-// bakeFaces lights the listed faces (all when list is nil).
+// bakeFaces lights the listed faces (all when list is nil). A sub-voxel
+// face is small: it is lit once, at its middle, and its corners take the
+// mean of that and of the faces beside it in its plane, so light runs
+// smoothly across a part's surface: the faces beside a listed one get
+// their corners again too.
 func (L *Lighter) bakeFaces(lm *Lightmap, list []int) {
-	n := len(lm.Faces)
-	if list != nil {
-		n = len(list)
-	}
 	s := lm.N + 1
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	const chunk = 64
-	for range runtime.NumCPU() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				start := int(next.Add(chunk)) - chunk
-				if start >= n {
-					return
+	mid := lm.Mid
+	each := func(list []int, fn func(fi int)) {
+		n := len(lm.Faces)
+		if list != nil {
+			n = len(list)
+		}
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		const chunk = 64
+		for range runtime.NumCPU() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					start := int(next.Add(chunk)) - chunk
+					if start >= n {
+						return
+					}
+					for k := start; k < min(start+chunk, n); k++ {
+						fi := k
+						if list != nil {
+							fi = list[k]
+						}
+						fn(fi)
+					}
 				}
-				L.done.Add(int64(min(start+chunk, n) - start))
-				for k := start; k < min(start+chunk, n); k++ {
-					fi := k
-					if list != nil {
-						fi = list[k]
-					}
-					fr := lm.Faces[fi]
-					nrm := FaceNormal[fr.F]
-					out := lm.Data[fi*s*s : (fi+1)*s*s]
-					off := 0.015
-					if fr.S > 0 {
-						off = 0.008
-						if L.W.subHidden(fr) {
-							clear(out)
-							continue
-						}
-					}
-					if fr.S > 0 && lm.N > 1 {
-						// a sub-voxel face is small: light its corners and
-						// fill the lattice between them
-						var c [4]Vec3
-						for q := range 4 {
-							p := fr.Point(0.03+0.94*float64(q&1), 0.03+0.94*float64(q>>1)).Add(nrm.Mul(off))
-							c[q] = L.At(p, nrm)
-						}
-						for j := range s {
-							for i := range s {
-								u, v := float64(i)/float64(lm.N), float64(j)/float64(lm.N)
-								out[j*s+i] = c[0].Lerp(c[1], u).Lerp(c[2].Lerp(c[3], u), v)
-							}
-						}
-						continue
-					}
-					for j := range s {
-						for i := range s {
-							u := 0.03 + 0.94*float64(i)/float64(lm.N)
-							v := 0.03 + 0.94*float64(j)/float64(lm.N)
-							p := fr.Point(u, v).Add(nrm.Mul(off))
-							out[j*s+i] = L.At(p, nrm)
-						}
+			}()
+		}
+		wg.Wait()
+	}
+	each(list, func(fi int) {
+		L.done.Add(1)
+		fr := lm.Faces[fi]
+		nrm := FaceNormal[fr.F]
+		out := lm.Data[fi*s*s : (fi+1)*s*s]
+		if fr.S > 0 {
+			if L.W.subHidden(fr) {
+				clear(out)
+				mid[fi] = Vec3{-1, -1, -1}
+				return
+			}
+			mid[fi] = L.At(fr.Point(0.5, 0.5).Add(nrm.Mul(0.008)), nrm)
+			return
+		}
+		for j := range s {
+			for i := range s {
+				u := 0.03 + 0.94*float64(i)/float64(lm.N)
+				v := 0.03 + 0.94*float64(j)/float64(lm.N)
+				p := fr.Point(u, v).Add(nrm.Mul(0.015))
+				out[j*s+i] = L.At(p, nrm)
+			}
+		}
+	})
+	// the face beside sub-voxel face fr, du and dv sub-voxels along its u
+	// and v, in the same cell; -1 for none
+	beside := func(fr FaceRef, du, dv int) int {
+		fm := faceFrame[fr.F]
+		sx, sy, sz := SubCoords(int(fr.S) - 1)
+		x := sx + du*int(fm[1].X) + dv*int(fm[2].X)
+		y := sy + du*int(fm[1].Y) + dv*int(fm[2].Y)
+		z := sz + du*int(fm[1].Z) + dv*int(fm[2].Z)
+		if x < 0 || y < 0 || z < 0 || x >= Sub || y >= Sub || z >= Sub {
+			return -1
+		}
+		fr.S = uint16(SubIndex(x, y, z) + 1)
+		return lm.FaceIndex(L.W, fr)
+	}
+	corners := list
+	if list != nil {
+		// the listed sub-voxel faces and those beside them
+		in := make([]bool, len(lm.Faces))
+		corners = nil
+		add := func(i int) {
+			if i >= 0 && !in[i] {
+				in[i] = true
+				corners = append(corners, i)
+			}
+		}
+		for _, fi := range list {
+			if fr := lm.Faces[fi]; fr.S > 0 {
+				for dv := -1; dv <= 1; dv++ {
+					for du := -1; du <= 1; du++ {
+						add(beside(fr, du, dv))
 					}
 				}
 			}
-		}()
+		}
 	}
-	wg.Wait()
+	each(corners, func(fi int) {
+		fr := lm.Faces[fi]
+		if fr.S == 0 || mid[fi].X < 0 {
+			return
+		}
+		near := func(du, dv int) (Vec3, bool) {
+			if i := beside(fr, du, dv); i >= 0 && mid[i].X >= 0 {
+				return mid[i], true
+			}
+			return Vec3{}, false
+		}
+		var c [4]Vec3
+		for q := range 4 {
+			du, dv := 2*(q&1)-1, 2*(q>>1)-1
+			sum, k := mid[fi], 1.0
+			for _, o := range [3][2]int{{du, 0}, {0, dv}, {du, dv}} {
+				if m, ok := near(o[0], o[1]); ok {
+					sum, k = sum.Add(m), k+1
+				}
+			}
+			c[q] = sum.Mul(1 / k)
+		}
+		out := lm.Data[fi*s*s : (fi+1)*s*s]
+		for j := range s {
+			for i := range s {
+				u, v := float64(i)/float64(lm.N), float64(j)/float64(lm.N)
+				out[j*s+i] = c[0].Lerp(c[1], u).Lerp(c[2].Lerp(c[3], u), v)
+			}
+		}
+	})
 }
 
 // LightSource is a light as the renderers' glow sees it.
