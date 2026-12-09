@@ -75,6 +75,7 @@ type Editor struct {
 	weather    *ui.Signal[int]     // 0 clear, 1 rain, 2 snow
 	look       *ui.Signal[int]     // index in engine.LookNames
 	lookAmt    *ui.Signal[float64] // how strongly
+	tilt       *ui.Signal[float64] // the look's tilt-shift, 0..1
 
 	gpu      gpu.Renderer
 	gpuOn    *ui.Signal[bool]
@@ -272,6 +273,7 @@ func New(s *engine.Scene, path string) *Editor {
 	e.weather = ui.NewSignal(int(s.Weather.Code()))
 	e.look = ui.NewSignal(max(0, slices.Index(engine.LookNames, s.Look.Name)))
 	e.lookAmt = ui.NewSignal(lookAmount(s.Look))
+	e.tilt = ui.NewSignal(s.Look.Tilt)
 	if s.Camera.Zoom <= 0 {
 		s.Camera.Zoom = 20
 	}

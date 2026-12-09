@@ -737,10 +737,6 @@ func slicesEqual(a, b engine.Cells) bool {
 // with it, and is in the exported picture.
 func TestLookPanel(t *testing.T) {
 	r := newRig(t, flat())
-	if err := r.tt.Click("None"); err != nil { // a new scene has a light Mini
-		t.Fatal(err)
-	}
-	r.steps(3)
 	dir := t.TempDir()
 	plain := filepath.Join(dir, "plain.png")
 	r.e.Export(plain, 1, 0)
@@ -748,7 +744,7 @@ func TestLookPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.steps(3)
-	if r.e.Scene.Look != (engine.Look{Name: "cinema", Amount: engine.DefaultLook.Amount}) {
+	if r.e.Scene.Look != (engine.Look{Name: "cinema", Amount: 1, Tilt: engine.DefaultLook.Tilt}) {
 		t.Fatalf("look is %+v after clicking Cinema", r.e.Scene.Look)
 	}
 	r.shot("look-cinema")

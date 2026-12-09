@@ -47,7 +47,7 @@ func NewScene(w, d, h int) *Scene {
 
 // DefaultLook is a new scene's look: a light tilt-shift, near and far a
 // little soft, as a miniature.
-var DefaultLook = Look{Name: "miniature", Amount: 0.5}
+var DefaultLook = Look{Tilt: 0.5}
 
 // decodeRLE reads the voxels of a version 1 file: (count, value) byte
 // pairs, base64.
@@ -74,7 +74,7 @@ func (s *Scene) Marshal() ([]byte, error) {
 	f := sceneFile{Version: 2, Size: [3]int{w.W, w.D, w.H}, Palette: w.Palette, Voxels: encodeCells(w.Vox),
 		Lights: s.Lights, Env: s.Env, Camera: s.Camera, Sprites: s.Defs, Entities: s.Entities,
 		Prefabs: s.Prefabs, Instances: s.Instances, Weather: s.Weather}
-	if s.Look.Name != "" {
+	if s.Look.Name != "" || s.Look.Tilt > 0 {
 		l := s.Look
 		f.Look = &l
 	}
@@ -128,6 +128,9 @@ func Load(path string) (*Scene, error) {
 	s.Defs, s.Entities = keepCats(f.Sprites, f.Entities)
 	if f.Look != nil {
 		s.Look = *f.Look
+		if s.Look.Name == "miniature" { // a look no more: its blur stays
+			s.Look = Look{Tilt: s.Look.Amount}
+		}
 	}
 	if legacy {
 		s.Upgrade() // blocks were twice as large

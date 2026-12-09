@@ -8,7 +8,17 @@ package engine
 type Look struct {
 	Name   string  `json:"name"`   // one of LookNames, "" for none
 	Amount float64 `json:"amount"` // 0..1, how strongly
+	// Tilt is a tilt-shift of its own, whatever the look: 0..1, how
+	// soft the picture gets above and below a sharp band
+	Tilt float64 `json:"tilt,omitempty"`
 }
+
+// TiltMax and TiltBand are the blur of a Tilt of 1, in DIPs, and the
+// sharp band's half height then, of the picture's.
+const (
+	TiltMax  = 7.0
+	TiltBand = 0.13
+)
 
 // LookParams are the numbers a look comes to. Colors are on the screen's
 // scale (sRGB), 0..1.
@@ -34,7 +44,7 @@ type LookParams struct {
 }
 
 // LookNames are the looks, in the order the editor shows them.
-var LookNames = []string{"", "film", "dream", "miniature", "cinema", "vhs"}
+var LookNames = []string{"", "film", "dream", "cinema", "vhs"}
 
 var neutralLook = LookParams{Saturation: 1, Contrast: 1, BloomThreshold: 1, BloomTint: V(1, 1, 1), BloomRadius: 12, TiltBand: 0.5}
 
@@ -49,10 +59,6 @@ var looks = map[string]LookParams{
 		Shadows: V(0, 0.01, 0.07), Highlights: V(0.07, 0.02, 0.05), Vignette: 0.25, Grain: 0.025,
 		Aberration: 1.4, Bloom: 0.75, BloomThreshold: 0.5, BloomTint: V(1, 0.85, 0.95), BloomRadius: 18,
 		Tilt: 3, TiltBand: 0.28, Leak: 0.12, LeakColor: sHex("#ff9ad5")},
-	// a toy town: blurred near and far, bright and saturated
-	"miniature": {Saturation: 1.35, Contrast: 1.12, Warmth: 0.15, Highlights: V(0.02, 0.02, 0),
-		Vignette: 0.3, Bloom: 0.2, BloomThreshold: 0.75, BloomTint: V(1, 1, 1), BloomRadius: 10,
-		Tilt: 7, TiltBand: 0.13},
 	// teal shadows and orange light, between black bars
 	"cinema": {Saturation: 0.95, Contrast: 1.15, Fade: 0.06, FadeColor: sHex("#0d2028"), Warmth: 0.15,
 		Shadows: V(-0.04, 0.03, 0.07), Highlights: V(0.08, 0.03, -0.05), Vignette: 0.5, Grain: 0.04,
@@ -66,20 +72,31 @@ var looks = map[string]LookParams{
 }
 
 // On reports whether the look changes the picture.
-func (l Look) On() bool { _, ok := looks[l.Name]; return ok && l.Amount > 0 }
+func (l Look) On() bool { return l.Graded() || l.Tilt > 0 }
+
+// Graded reports whether the look has a style (not only its tilt).
+func (l Look) Graded() bool { _, ok := looks[l.Name]; return ok && l.Amount > 0 }
+
+// withTilt adds the look's own tilt to p: the stronger blur wins.
+func (l Look) withTilt(p LookParams) LookParams {
+	if t := min(max(l.Tilt, 0), 1) * TiltMax; t > p.Tilt {
+		p.Tilt, p.TiltBand = t, TiltBand
+	}
+	return p
+}
 
 // Params returns the numbers of the look at its amount: none at 0, the
 // look's own at 1.
 func (l Look) Params() LookParams {
 	p, ok := looks[l.Name]
 	if !ok {
-		return neutralLook
+		return l.withTilt(neutralLook)
 	}
 	k := min(max(l.Amount, 0), 1)
 	n := neutralLook
 	f := func(a, b float64) float64 { return a + (b-a)*k }
 	v := func(a, b Vec3) Vec3 { return a.Lerp(b, k) }
-	return LookParams{
+	return l.withTilt(LookParams{
 		Saturation: f(n.Saturation, p.Saturation), Contrast: f(n.Contrast, p.Contrast),
 		Fade: f(0, p.Fade), FadeColor: p.FadeColor, Warmth: f(0, p.Warmth),
 		Shadows: v(Vec3{}, p.Shadows), Highlights: v(Vec3{}, p.Highlights),
@@ -87,7 +104,7 @@ func (l Look) Params() LookParams {
 		Bloom: f(0, p.Bloom), BloomThreshold: p.BloomThreshold, BloomTint: p.BloomTint, BloomRadius: p.BloomRadius,
 		Tilt: f(0, p.Tilt), TiltBand: p.TiltBand,
 		Leak: f(0, p.Leak), LeakColor: p.LeakColor, Letterbox: f(0, p.Letterbox), VHS: f(0, p.VHS),
-	}
+	})
 }
 
 // sHex reads a color as the screen shows it (sRGB, not made linear).

@@ -220,7 +220,7 @@ func (e *Editor) bindSettings() {
 		}
 	})
 	ui.Watch(func() engine.Look {
-		return engine.Look{Name: engine.LookNames[e.look.Get()], Amount: e.lookAmt.Get()}
+		return engine.Look{Name: engine.LookNames[e.look.Get()], Amount: e.lookAmt.Get(), Tilt: e.tilt.Get()}
 	}, func(v, prev engine.Look) {
 		if v != e.Scene.Look {
 			e.Scene.Look = v
@@ -263,11 +263,12 @@ func (e *Editor) rightPanel() {
 			tiles([]tileItem{{"sun-dim", "Clear"}, {"cloud-rain", "Rain"}, {"snowflake", "Snow"}}, e.weather.Get, e.weather.Set)
 		})
 		section("aperture", "LOOK", func() {
-			tileGrid([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"toy-brick", "Mini"}, {"clapperboard", "Cinema"}, {"cassette-tape", "VHS"}},
+			tileGrid([]tileItem{{"circle-off", "None"}, {"film", "Film"}, {"flower-2", "Dream"}, {"clapperboard", "Cinema"}, {"cassette-tape", "VHS"}},
 				3, e.look.Get, e.look.Set)
 			ui.Show(func() bool { return e.look.Get() != 0 }, func() {
 				sliderRow("blend", "Strength", e.lookAmt, 0, 1, "%.2f")
 			})
+			sliderRow("toy-brick", "Tilt", e.tilt, 0, 1, "%.2f")
 		})
 		section("lightbulb", "LIGHT TOOL  (L)", func() {
 			e.lampPad()
@@ -477,6 +478,7 @@ func (e *Editor) LoadScene(sc *engine.Scene, path string) {
 	e.weather.Set(int(sc.Weather.Code()))
 	e.look.Set(max(0, slices.Index(engine.LookNames, sc.Look.Name)))
 	e.lookAmt.Set(lookAmount(sc.Look))
+	e.tilt.Set(sc.Look.Tilt)
 	e.iconsChanged()
 	e.paletteVer.Set(e.paletteVer.Peek() + 1)
 	if sc.Camera.Zoom <= 0 {

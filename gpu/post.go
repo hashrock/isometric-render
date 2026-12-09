@@ -53,6 +53,9 @@ func DrawLook(p *ui.Painter, r ui.Rect, l engine.Look, t float64) {
 		vhsShader.Draw(p, r, shader.Options{Uniforms: map[string]any{
 			"Time": float32(t), "VHS": []float32{float32(k.VHS), 0, 0, 0}}})
 	}
+	if !l.Graded() {
+		return // a tilt alone
+	}
 	gradeShader.Draw(p, r, shader.Options{Uniforms: map[string]any{
 		"Time":       float32(t),
 		"Grade":      []float32{float32(k.Saturation), float32(k.Contrast), float32(k.Fade), float32(k.Warmth)},
