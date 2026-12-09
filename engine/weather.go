@@ -192,9 +192,9 @@ func (wt Weather) Surface(alb Vec3, up, open bool, p Vec3, t float64, vd Vec3) V
 
 // Bounce is how bright, at p on a surface open to the rain, a drop is that
 // now and then hops up from a splash and falls back: it flies up to a
-// quarter cell high, and is seen on the surface below it along vd.
+// third of a cell high, and is seen on the surface below it along vd.
 func Bounce(p, vd Vec3, t, amt float64) float64 {
-	const g, period, top = 0.5, 0.7, 0.25
+	const g, period, top = 0.5, 0.7, 0.32
 	// where the drop is seen is off its landing place by up to this
 	ox, oy := vd.X/vd.Z*top/2, vd.Y/vd.Z*top/2
 	bi, bj := math.Floor((p.X+ox)/g), math.Floor((p.Y+oy)/g)
@@ -212,10 +212,10 @@ func Bounce(p, vd Vec3, t, amt float64) float64 {
 			}
 			h := top * 4 * u * (1 - u)
 			a := dir * 2 * math.Pi
-			x := (i+0.25+0.5*h1)*g + math.Cos(a)*0.12*u
-			y := (j+0.25+0.5*h2)*g + math.Sin(a)*0.12*u
+			x := (i+0.25+0.5*h1)*g + math.Cos(a)*0.16*u
+			y := (j+0.25+0.5*h2)*g + math.Sin(a)*0.16*u
 			d := math.Hypot(p.X-(x-vd.X/vd.Z*h), p.Y-(y-vd.Y/vd.Z*h))
-			best = math.Max(best, 1-smoothstep(0.02, 0.04, d))
+			best = math.Max(best, 1-smoothstep(0.03, 0.055, d))
 		}
 	}
 	return best
@@ -223,22 +223,30 @@ func Bounce(p, vd Vec3, t, amt float64) float64 {
 
 // Splash is how bright a raindrop's splash is at p on a surface open to
 // the rain at time t: rings that spread and fade where drops land, one
-// place in each half-cell square, at random moments.
+// place in each half-cell square, at random moments; a ring spreads past
+// its square, so the squares around are looked at too.
 func Splash(p Vec3, t, amt float64) float64 {
 	const g, period = 0.5, 0.7
-	i, j := math.Floor(p.X/g), math.Floor(p.Y/g)
-	h0, h1, h2 := whash(i, j, 7.1)
-	ph := fract(t/period + h0)
-	n := math.Floor(t/period + h0)
-	on, _, _ := whash(i, j, n)
-	if on >= 0.55*amt {
-		return 0
+	bi, bj := math.Floor(p.X/g), math.Floor(p.Y/g)
+	best := 0.0
+	for dj := -1.0; dj <= 1; dj++ {
+		for di := -1.0; di <= 1; di++ {
+			i, j := bi+di, bj+dj
+			h0, h1, h2 := whash(i, j, 7.1)
+			ph := fract(t/period + h0)
+			n := math.Floor(t/period + h0)
+			on, _, _ := whash(i, j, n)
+			if on >= 0.55*amt {
+				continue
+			}
+			cx, cy := (i+0.25+0.5*h1)*g, (j+0.25+0.5*h2)*g
+			d := math.Hypot(p.X-cx, p.Y-cy)
+			r := 0.04 + 0.28*ph
+			ring := 1 - smoothstep(0, 0.045, math.Abs(d-r))
+			best = math.Max(best, ring*(1-ph)*(1-ph))
+		}
 	}
-	cx, cy := (i+0.25+0.5*h1)*g, (j+0.25+0.5*h2)*g
-	d := math.Hypot(p.X-cx, p.Y-cy)
-	r := 0.03 + 0.17*ph
-	ring := 1 - smoothstep(0, 0.03, math.Abs(d-r))
-	return ring * (1 - ph) * (1 - ph)
+	return best
 }
 
 // Apply draws the weather over color c (linear, before exposure) seen

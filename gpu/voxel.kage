@@ -575,20 +575,27 @@ func covered(p vec3) bool {
 
 // splash is engine.Splash: rings where raindrops land.
 func splash(p vec3, t, amt float) float {
-	i := floor(p.x / 0.5)
-	j := floor(p.y / 0.5)
-	h := whash(vec3(i, j, 7.1))
-	ph := fract(t/0.7 + h.x)
-	n := floor(t/0.7 + h.x)
-	on := whash(vec3(i, j, n))
-	if on.x >= 0.55*amt {
-		return 0
+	bi := floor(p.x / 0.5)
+	bj := floor(p.y / 0.5)
+	best := 0.0
+	for dj := -1; dj <= 1; dj++ {
+		for di := -1; di <= 1; di++ {
+			i := bi + float(di)
+			j := bj + float(dj)
+			h := whash(vec3(i, j, 7.1))
+			ph := fract(t/0.7 + h.x)
+			n := floor(t/0.7 + h.x)
+			on := whash(vec3(i, j, n))
+			if on.x < 0.55*amt {
+				c := vec2((i+0.25+0.5*h.y)*0.5, (j+0.25+0.5*h.z)*0.5)
+				d := length(p.xy - c)
+				r := 0.04 + 0.28*ph
+				ring := 1 - smoothstep(0, 0.045, abs(d-r))
+				best = max(best, ring*(1-ph)*(1-ph))
+			}
+		}
 	}
-	c := vec2((i+0.25+0.5*h.y)*0.5, (j+0.25+0.5*h.z)*0.5)
-	d := length(p.xy - c)
-	r := 0.03 + 0.17*ph
-	ring := 1 - smoothstep(0, 0.03, abs(d-r))
-	return ring * (1 - ph) * (1 - ph)
+	return best
 }
 
 // dropLight is engine.WeatherSetup.dropLight: the light on a drop at p.
@@ -614,7 +621,7 @@ func dropLight(p vec3) vec4 {
 
 // bounce is engine.Bounce: now and then a drop hops up from a splash.
 func bounce(p vec3, t, amt float) float {
-	o := Dir.xy / Dir.z * 0.125
+	o := Dir.xy / Dir.z * 0.16
 	bi := floor((p.x + o.x) / 0.5)
 	bj := floor((p.y + o.y) / 0.5)
 	best := 0.0
@@ -628,12 +635,12 @@ func bounce(p vec3, t, amt float) float {
 			e := whash(vec3(i, j, n))
 			u := ph / 0.6
 			if e.x < 0.55*amt && e.y < 0.3 && u < 1 {
-				hh := 0.25 * 4 * u * (1 - u)
+				hh := 0.32 * 4 * u * (1 - u)
 				a := e.z * 2 * 3.14159265
-				x := (i+0.25+0.5*h.y)*0.5 + cos(a)*0.12*u
-				y := (j+0.25+0.5*h.z)*0.5 + sin(a)*0.12*u
+				x := (i+0.25+0.5*h.y)*0.5 + cos(a)*0.16*u
+				y := (j+0.25+0.5*h.z)*0.5 + sin(a)*0.16*u
 				d := length(p.xy - (vec2(x, y) - Dir.xy/Dir.z*hh))
-				best = max(best, 1-smoothstep(0.02, 0.04, d))
+				best = max(best, 1-smoothstep(0.03, 0.055, d))
 			}
 		}
 	}
