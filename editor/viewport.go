@@ -44,11 +44,7 @@ func (e *Editor) update(in *game.Input) {
 	e.playFrames()
 	cam := &e.Scene.Camera
 	if in.Pressed(ui.KeyTab) {
-		if e.ctx != nil && e.ctx.Modifiers()&ui.Shift != 0 {
-			e.togglePlay()
-		} else {
-			e.uiHidden.Set(!e.uiHidden.Peek())
-		}
+		e.togglePlay()
 	}
 	if e.playing.Peek() {
 		e.playUpdate(in)

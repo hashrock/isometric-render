@@ -35,7 +35,7 @@ func (e *Editor) View() {
 	ui.Shortcut(ui.Cmd, ui.KeyZ, func() { e.Undo() })
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() { e.Redo() })
 	ui.Shortcut(ui.Cmd, ui.KeyY, func() { e.Redo() })
-	shown := func() bool { return !e.uiHidden.Get() }
+	shown := func() bool { return !e.playing.Get() } // play hides the panels
 	ui.Themed(ui.DarkTheme()).Style(fill).Children(func() {
 		ui.Column().Style(fill).Children(func() {
 			ui.Show(shown, func() { e.toolbar() })
@@ -101,7 +101,7 @@ func (e *Editor) toolbar() {
 		iconButton("undo-2", "Undo  ⌘Z", func() { e.Undo() })
 		iconButton("redo-2", "Redo  ⇧⌘Z", func() { e.Redo() })
 		ui.Box().Style(s.Width(1), s.Height(20), s.Background(panelLine), s.MarginX(6))
-		ui.PrimaryButton("").Label("Play").Tooltip("Play the cat  (⇧Tab)").Style(s.Height(30)).OnClick(func() { e.togglePlay() }).Children(func() {
+		ui.PrimaryButton("").Label("Play").Tooltip("Play the cat  (Tab)").Style(s.Height(30)).OnClick(func() { e.togglePlay() }).Children(func() {
 			ui.Icon(func() *ui.SVG {
 				if e.playing.Get() {
 					return icon("square")
@@ -198,7 +198,7 @@ func (e *Editor) leftPanel() {
 					{"Pick + drag", "make a prefab"},
 					{"WASD", "pan"}, {"Wheel / + −", "zoom"},
 					{"Space+drag", "pan"},
-					{"Tab", "hide the panels"}, {"⇧Tab", "play the cat"},
+					{"Tab", "play the cat"},
 					{"⌘Z / ⇧⌘Z", "undo / redo"}, {"⌘S", "save"},
 				} {
 					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {

@@ -241,12 +241,9 @@ func TestPlayWalksAndCollides(t *testing.T) {
 	s := flat()
 	s.World.Fill(7, 0, 1, 7, 15, 3, engine.BStone) // a wall three cells high at x=7
 	r := newRig(t, s)
-	r.tt.KeyPress(ui.Shift, ui.KeyTab)
-	r.steps(1)
-	r.tt.KeyRelease(ui.Shift, ui.KeyTab)
-	r.steps(1)
+	r.key(ui.KeyTab)
 	if !r.e.playing.Peek() {
-		t.Fatal("⇧Tab did not start play")
+		t.Fatal("Tab did not start play")
 	}
 	h := r.e.hero()
 	start := h.Pos
@@ -279,12 +276,9 @@ func TestPlayWalksAndCollides(t *testing.T) {
 	if h.Pos.X < 7.5 {
 		t.Fatalf("hero did not step over a one-block ledge: %v", h.Pos)
 	}
-	r.tt.KeyPress(ui.Shift, ui.KeyTab)
-	r.steps(1)
-	r.tt.KeyRelease(ui.Shift, ui.KeyTab)
-	r.steps(1)
+	r.key(ui.KeyTab)
 	if r.e.playing.Peek() {
-		t.Fatal("⇧Tab did not stop play")
+		t.Fatal("Tab did not stop play")
 	}
 }
 
@@ -1563,18 +1557,18 @@ func TestBigPartAids(t *testing.T) {
 	}
 }
 
-// TestHideUI hides the panels with Tab and brings them back.
-func TestHideUI(t *testing.T) {
+// TestPlayHidesUI hides the panels while playing and brings them back.
+func TestPlayHidesUI(t *testing.T) {
 	r := newRig(t, flat())
 	r.key(ui.KeyTab)
-	if !r.e.uiHidden.Peek() || r.e.playing.Peek() {
-		t.Fatal("Tab did not hide the panels")
+	if !r.e.playing.Peek() {
+		t.Fatal("Tab did not start play")
 	}
 	if _, ok := r.tt.Find("Palette"); ok {
-		t.Fatal("the palette is still shown")
+		t.Fatal("the palette is still shown while playing")
 	}
 	r.key(ui.KeyTab)
-	if r.e.uiHidden.Peek() {
-		t.Fatal("Tab did not bring the panels back")
+	if _, ok := r.tt.Find("Palette"); !ok {
+		t.Fatal("the palette did not come back")
 	}
 }

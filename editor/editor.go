@@ -67,7 +67,6 @@ type Editor struct {
 
 	// export
 	exportOpen *ui.Signal[bool]
-	uiHidden   *ui.Signal[bool] // Tab hides the panels, leaving the view
 	expSize    *ui.Signal[int]
 	expQ       *ui.Signal[int]
 	expFmt     *ui.Signal[int]     // 0 PNG, 1 GIF
@@ -267,7 +266,6 @@ func New(s *engine.Scene, path string) *Editor {
 	e.palTab = ui.NewSignal(0)
 	e.paletteVer = ui.NewSignal(0)
 	e.exportOpen = ui.NewSignal(false)
-	e.uiHidden = ui.NewSignal(false)
 	e.expSize = ui.NewSignal(1)
 	e.expQ = ui.NewSignal(1)
 	e.expFmt = ui.NewSignal(0)
