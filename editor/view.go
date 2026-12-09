@@ -35,20 +35,23 @@ func (e *Editor) View() {
 	ui.Shortcut(ui.Cmd, ui.KeyZ, func() { e.Undo() })
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() { e.Redo() })
 	ui.Shortcut(ui.Cmd, ui.KeyY, func() { e.Redo() })
+	shown := func() bool { return !e.uiHidden.Get() }
 	ui.Themed(ui.DarkTheme()).Style(fill).Children(func() {
 		ui.Column().Style(fill).Children(func() {
-			e.toolbar()
+			ui.Show(shown, func() { e.toolbar() })
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				e.leftPanel()
+				ui.Show(shown, func() { e.leftPanel() })
 				ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-					ui.Show(func() bool { return e.stageName.Get() != "" }, func() { e.stageBar() })
+					ui.Show(func() bool { return shown() && e.stageName.Get() != "" }, func() { e.stageBar() })
 					e.viewEl = game.View(viewport{e}).Style(s.Width(s.Fill), s.Grow(1)).Label("Viewport").FocusRing(false).
 						OnFileDrop(func(files []string) { e.dropFiles(files) })
 				})
-				e.rightPanel()
+				ui.Show(shown, func() { e.rightPanel() })
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Height(26), s.PaddingX(12), s.Align(s.Center), s.Background(panelBg)).Children(func() {
-				ui.Text(e.status).Style(small)
+			ui.Show(shown, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(26), s.PaddingX(12), s.Align(s.Center), s.Background(panelBg)).Children(func() {
+					ui.Text(e.status).Style(small)
+				})
 			})
 		})
 	})
@@ -98,7 +101,7 @@ func (e *Editor) toolbar() {
 		iconButton("undo-2", "Undo  ⌘Z", func() { e.Undo() })
 		iconButton("redo-2", "Redo  ⇧⌘Z", func() { e.Redo() })
 		ui.Box().Style(s.Width(1), s.Height(20), s.Background(panelLine), s.MarginX(6))
-		ui.PrimaryButton("").Label("Play").Tooltip("Play the cat  (Tab)").Style(s.Height(30)).OnClick(func() { e.togglePlay() }).Children(func() {
+		ui.PrimaryButton("").Label("Play").Tooltip("Play the cat  (⇧Tab)").Style(s.Height(30)).OnClick(func() { e.togglePlay() }).Children(func() {
 			ui.Icon(func() *ui.SVG {
 				if e.playing.Get() {
 					return icon("square")
@@ -195,7 +198,7 @@ func (e *Editor) leftPanel() {
 					{"Pick + drag", "make a prefab"},
 					{"WASD", "pan"}, {"Wheel / + −", "zoom"},
 					{"Space+drag", "pan"},
-					{"Tab", "play the cat"},
+					{"Tab", "hide the panels"}, {"⇧Tab", "play the cat"},
 					{"⌘Z / ⇧⌘Z", "undo / redo"}, {"⌘S", "save"},
 				} {
 					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
