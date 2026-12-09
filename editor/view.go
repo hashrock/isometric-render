@@ -216,6 +216,7 @@ func (e *Editor) bindSettings() {
 	ui.Watch(func() int { return e.weather.Get() }, func(v, prev int) {
 		if v != prev {
 			e.Scene.Weather.Kind = []string{"", "rain", "snow"}[v]
+			e.weatherAmt.Set(e.Scene.Weather.Level())
 			e.wake()
 		}
 	})

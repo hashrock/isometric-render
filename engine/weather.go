@@ -125,10 +125,7 @@ func (ws *WeatherSetup) covered(p Vec3) bool {
 
 // Setup returns the weather setup for a view of world w.
 func (wt Weather) Setup(v *View, w *World) WeatherSetup {
-	ws := WeatherSetup{Code: wt.Code(), Amount: wt.Amount}
-	if ws.Amount <= 0 {
-		ws.Amount = 0.6
-	}
+	ws := WeatherSetup{Code: wt.Code(), Amount: wt.amount()}
 	ws.Span = math.Max(float64(w.W+w.D+w.H)/2, 1)
 	f := v.Cam.Focus
 	ws.FocusDepth = f.Dot(v.D)
@@ -156,12 +153,16 @@ func whash(x, y, z float64) (float64, float64, float64) {
 	return fract((p0 + p1) * p2), fract((p0 + p0) * p1), fract((p1 + p0) * p0)
 }
 
-// Level is how much weather there is, 0.6 when unset.
+// Level is how much weather there is: when unset, a light rain (0.2)
+// or a fair snow (0.6).
 func (wt Weather) Level() float64 { return wt.amount() }
 
-// amount is how much weather there is, 0.6 when unset.
+// amount is Level.
 func (wt Weather) amount() float64 {
 	if wt.Amount <= 0 {
+		if wt.Kind == "rain" {
+			return 0.2
+		}
 		return 0.6
 	}
 	return wt.Amount
